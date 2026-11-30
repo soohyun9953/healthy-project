@@ -2676,6 +2676,7 @@ function extractTocEntries(pageMap = {}) {
         if (title.length >= 2 && title.length <= 40 && !numeric.has(num)) numeric.set(num, title);
     };
 
+    const isFromTocSlide = tocSlides.length > 0;
     scanSlides.forEach(n => {
         const ps = pageMap[n] || [];
         ps.forEach((p, i) => {
@@ -2690,8 +2691,8 @@ function extractTocEntries(pageMap = {}) {
                 if (title.length >= 2 && title.length <= 40 && !roman.has(num)) roman.set(num, `${m[1]}. ${title}`);
                 return;
             }
-            // 번호 토큰과 제목이 별도 문단으로 나뉜 목차 (예: "1" / "환경분석 개요")
-            if (/^0?[1-9]$/.test(p.trim())) {
+            // 번호 토큰과 제목이 별도 문단으로 나뉜 목차 (예: "1" / "환경분석 개요")는 명시적 목차 슬라이드에서만 허용
+            if (isFromTocSlide && /^0?[1-9]$/.test(p.trim())) {
                 const next = (ps[i + 1] || '').trim();
                 if (next && !/^\d+$/.test(next) && !isTocMarker(next) && !/CHAPTER/i.test(next)) {
                     addNumeric(parseInt(p, 10), next);
@@ -2775,6 +2776,19 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
     const firstSlide = (v) => Math.min(...(keySlides.get(v.key) || [Infinity]));
     const secSingles = singlesOf(secCount, secBest);
     const secMax = Math.max(0, ...Array.from(secBest.keys()).map(Number));
+    // 1장(Ⅰ. 사업 개요)처럼 각 절이 1슬라이드씩만 있는 경우에도, 1번부터 순차로 유일한 절 후보(list.length === 1)가 이어지면 채택
+    const uniqueSingleNums = new Set(
+        Array.from(secSingles.entries())
+            .filter(([, list]) => list.length === 1)
+            .map(([num]) => parseInt(num, 10))
+    );
+    const hasAllSequentialFromOne = (n) => {
+        if (!uniqueSingleNums.has(1) && !secBest.has('1')) return false;
+        for (let k = 1; k <= n; k++) {
+            if (!uniqueSingleNums.has(k) && !secBest.has(String(k))) return false;
+        }
+        return true;
+    };
     Array.from(secSingles.entries()).sort((x, y) => Number(x[0]) - Number(y[0])).forEach(([num, list]) => {
         const n = parseInt(num, 10);
         const toc = tocTitles.get(n);
@@ -2787,7 +2801,7 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         const pick = tocHits.length === 1 ? tocHits[0] : (ordered.length === 1 ? ordered[0] : (list.length === 1 ? list[0] : null));
         if (!pick) return;
         const tocMatch = toc && normalizeForMatch(toc) === normalizeForMatch(pick.title);
-        if (n < secMax || tocMatch) secBest.set(num, pick);
+        if (n < secMax || tocMatch || hasAllSequentialFromOne(n)) secBest.set(num, pick);
     });
     const secStart = new Map(Array.from(secBest.entries()).map(([k, v]) => [Number(k), firstSlide(v)]));
     const subSingles = singlesOf(subCount, subBest);
