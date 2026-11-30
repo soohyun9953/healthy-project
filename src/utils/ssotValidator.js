@@ -2708,10 +2708,11 @@ function extractTocEntries(pageMap = {}) {
                 }
                 return;
             }
-            if (isFromTocSlide && /^0?[1-9]$/.test(p.trim())) {
+            if (isFromTocSlide && /^0?[1-9]\d?$/.test(p.trim())) {
+                const sec_num = parseInt(p, 10);
                 const next = (ps[i + 1] || '').trim();
-                if (next && !/^\d+$/.test(next) && !isTocMarker(next) && !/CHAPTER/i.test(next)) {
-                    addNumeric(parseInt(p, 10), next);
+                if (sec_num >= 1 && sec_num <= 30 && next && !/^\d+$/.test(next) && !isTocMarker(next) && !/CHAPTER/i.test(next)) {
+                    addNumeric(sec_num, next);
                 }
             }
         });
@@ -2858,29 +2859,91 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         const tocMatch = toc && normalizeForMatch(toc) === normalizeForMatch(pick.title);
         if (n < secMax || tocMatch || hasAllSequentialFromOne(n)) secBest.set(num, pick);
     });
-    const secStart = new Map(Array.from(secBest.entries()).map(([k, v]) => [Number(k), firstSlide(v)]));
+    const by_count = (map) => (a, b) => (map.get(b) || 0) - (map.get(a) || 0);
+    const initial_sec_keys = new Set(Array.from(secBest.values()).map(v => v.key));
 
-    // 각 절의 슬라이드 구간 [start, end) 안에서만 항(subCountInSec)을 카운트하여 다른 절 본문의 가짜 번호("2.1 ...")가 진짜 항을 선점하는 버그 방지
-    const secOrdered = Array.from(secStart.entries()).sort((a, b) => a[0] - b[0]);
+    // 1차 패스: 실제 각 슬라이드가 어느 절에 배정되는지 먼저 확인한다.
+    // 본문 표·목록에서 우연히 2회 이상 등장한 가짜 절 번호(예: 마지막 절 다음 번호 '7.', '9.', '13.')는
+    // 실제 절 헤더에 밀려 슬라이드를 배정받지 못하므로, 이로 인해 마지막 절의 구간(end)이 역전되어
+    // 하위 항(예: 12.1~12.4)이 통째로 누락되는 버그를 원천 차단한다.
+    const real_sec_pages = new Map();
+    let pass1_sec = null;
+    perSlide.forEach(({ n, secs }) => {
+        const sec_hits = Array.from(secs).filter(k => initial_sec_keys.has(k));
+        if (tocSlidesSet.has(n) || sec_hits.length >= 3) { pass1_sec = null; return; }
+        if (sec_hits.length > 0) {
+            pass1_sec = parseInt(sec_hits.sort(by_count(secCount))[0].split('|')[0], 10);
+        }
+        if (pass1_sec != null) {
+            if (!real_sec_pages.has(pass1_sec)) real_sec_pages.set(pass1_sec, []);
+            real_sec_pages.get(pass1_sec).push(n);
+        }
+    });
+
+    // 실제 슬라이드를 배정받은 유효 절(또는 목차 슬라이드에 명시된 절)만 추려 절 번호순으로 시작 슬라이드를 확정
+    const raw_sec_entries = Array.from(secBest.entries())
+        .map(([k, v]) => {
+            const pn = Number(k);
+            const assigned_pages = real_sec_pages.get(pn);
+            if (assigned_pages && assigned_pages.length > 0) {
+                return { pn, pages: assigned_pages, fallback: firstSlide(v) };
+            }
+            if (tocTitles.has(pn)) {
+                return { pn, pages: [], fallback: firstSlide(v) };
+            }
+            return null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.pn - b.pn);
+
+    // 앞선 절 본문에 뒤쪽 절 제목이 우연히 1회 먼저 언급되어 시작점이 앞당겨진 경우를 보정
+    const sec_ordered = [];
+    raw_sec_entries.forEach(({ pn, pages, fallback }) => {
+        const prev_start = sec_ordered.length ? sec_ordered[sec_ordered.length - 1][1] : -Infinity;
+        let start_slide = pages.length ? pages[0] : fallback;
+        if (pages.length > 1 && start_slide < prev_start) {
+            const after_prev_pages = pages.filter(p => p > prev_start);
+            if (after_prev_pages.length >= pages.length / 2) {
+                start_slide = after_prev_pages[0];
+            }
+        }
+        if (isFinite(start_slide)) sec_ordered.push([pn, start_slide]);
+    });
+
+    // 각 절의 슬라이드 구간 [start, end) 안에서만 항(subCountInSec)을 카운트하여 다른 절 본문의 가짜 번호가 진짜 항을 선점하는 버그 방지
+    // 반드시 번호가 더 크고(k > pn) 시작 슬라이드도 뒤에 있는(s > st) 절만 다음 경계(end)로 삼아 역전(end < start)을 원천 방지한다.
     const secRange = new Map();
-    secOrdered.forEach(([pn, st], idx) => {
-        const next = secOrdered[idx + 1];
-        const prev = secOrdered[idx - 1];
+    sec_ordered.forEach(([pn, st]) => {
+        const prev_candidates = sec_ordered.filter(([k, s]) => k < pn && s < st);
+        const prev = prev_candidates.length ? prev_candidates[prev_candidates.length - 1] : null;
+        const next_starts = sec_ordered.filter(([k, s]) => k > pn && s > st).map(([, s]) => s);
         secRange.set(pn, {
             start: st,
             prevStart: prev ? prev[1] : -Infinity,
-            end: next ? next[1] : Infinity
+            end: next_starts.length ? Math.min(...next_starts) : Infinity
         });
     });
+
+    const get_sec_lower_bound = (rng) => (isFinite(rng.prevStart) ? Math.min(rng.start, rng.prevStart + 1) : -Infinity);
+    const is_slide_in_sec_range = (pn, slide_num) => {
+        const rng = secRange.get(pn);
+        if (!rng) return false;
+        const lo = get_sec_lower_bound(rng);
+        return slide_num >= lo && slide_num < rng.end;
+    };
+    const first_slide_in_sec = (key, pn) => {
+        const slides = keySlides.get(key) || [];
+        const in_sec = slides.filter(s => is_slide_in_sec_range(pn, s));
+        if (in_sec.length > 0) return Math.min(...in_sec);
+        return slides.length ? Math.min(...slides) : Infinity;
+    };
+
     const subCountInSec = new Map();
     perSlide.forEach(({ n, subs }) => {
         if (tocSlidesSet.has(n)) return;
         subs.forEach(k => {
             const pn = parseInt(k.split('.')[0], 10);
-            const rng = secRange.get(pn);
-            if (!rng) return;
-            const lo = Math.min(rng.start, rng.prevStart + 1);
-            if (n >= lo && n < rng.end) {
+            if (is_slide_in_sec_range(pn, n)) {
                 subCountInSec.set(k, (subCountInSec.get(k) || 0) + 1);
             }
         });
@@ -2891,12 +2954,59 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
     subBest.forEach((v, num) => {
         const [pn, cn] = num.split('.').map(x => parseInt(x, 10));
         if (!knownSub.has(pn)) knownSub.set(pn, new Map());
-        knownSub.get(pn).set(cn, firstSlide(v));
+        knownSub.get(pn).set(cn, first_slide_in_sec(v.key, pn));
     });
     const pending = Array.from(subSingles.entries())
-        .map(([num, list]) => { const [pn, cn] = num.split('.').map(x => parseInt(x, 10)); return { num, pn, cn, list }; })
-        .filter(x => secBest.has(String(x.pn)))
+        .map(([num, list]) => {
+            const [pn, cn] = num.split('.').map(x => parseInt(x, 10));
+            const fixed_list = list.map(item => ({ ...item, slide: first_slide_in_sec(item.key, pn) }));
+            return { num, pn, cn, list: fixed_list };
+        })
+        .filter(x => secRange.has(x.pn))
         .sort((a, b) => a.pn - b.pn || a.cn - b.cn);
+
+    // 절 안의 모든 항이 1장씩만 있는 경우(예: Ⅱ장 1절 1.1·1.2, Ⅲ장 1절 1.1 등) 시드(seed) 항 구제
+    const pending_by_sec = new Map();
+    pending.forEach(x => {
+        if (!pending_by_sec.has(x.pn)) pending_by_sec.set(x.pn, []);
+        pending_by_sec.get(x.pn).push(x);
+    });
+    pending_by_sec.forEach((items, pn) => {
+        const sibs = knownSub.get(pn);
+        if (sibs && sibs.size > 0) return;
+        const in_range = (list) => list.filter(c => is_slide_in_sec_range(pn, c.slide)).sort((a, b) => a.slide - b.slide);
+
+        // 1) 목차 슬라이드(subTocTitles)와 제목이 일치하는 단건 항 우선 채택
+        items.forEach(x => {
+            const toc_sub = subTocTitles.get(x.num);
+            if (!toc_sub) return;
+            const ok = in_range(x.list);
+            const hit = ok.find(c => normalizeForMatch(c.title) === normalizeForMatch(toc_sub));
+            if (hit) {
+                subBest.set(x.num, hit);
+                if (!knownSub.has(pn)) knownSub.set(pn, new Map());
+                knownSub.get(pn).set(x.cn, hit.slide);
+            }
+        });
+
+        // 2) 구간 내 pn.1과 pn.2가 서로 다른 슬라이드에 순차(s1 < s2) 등장하면 pn.1을 시드로 채택
+        if (!knownSub.has(pn) || knownSub.get(pn).size === 0) {
+            const sub1 = items.find(x => x.cn === 1);
+            const sub2 = items.find(x => x.cn === 2);
+            if (sub1 && sub2) {
+                const ok1 = in_range(sub1.list);
+                const ok2 = in_range(sub2.list);
+                const pick1 = ok1[0];
+                const pick2 = pick1 ? ok2.find(c => c.slide > pick1.slide) : null;
+                if (pick1 && pick2) {
+                    subBest.set(sub1.num, pick1);
+                    if (!knownSub.has(pn)) knownSub.set(pn, new Map());
+                    knownSub.get(pn).set(1, pick1.slide);
+                }
+            }
+        }
+    });
+
     // 이웃 번호가 생기면 그 다음 번호도 채택될 수 있으므로 더 바뀌지 않을 때까지 반복
     for (let changed = true; changed;) {
         changed = false;
@@ -2922,8 +3032,32 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
             changed = true;
         });
     }
-    const secKeys = new Set(Array.from(secBest.values()).map(v => v.key));
+    const valid_sec_nums = new Set(sec_ordered.map(([pn]) => String(pn)));
+    const secKeys = new Set(
+        Array.from(secBest.entries())
+            .filter(([k]) => valid_sec_nums.has(k))
+            .map(([, v]) => v.key)
+    );
     const subKeys = new Set(Array.from(subBest.values()).map(v => v.key));
+
+    // 복수 항 후보 중 우선순위 결정: 현재 절 일치 > 현재 항 유지/바로 다음 순번 > 출현 빈도
+    const pick_best_sub_hit = (hits, active_sec, active_sub) => {
+        if (hits.length === 1) return hits[0];
+        const score_of = (key) => {
+            const [pn, cn] = key.split('|')[0].split('.').map(x => parseInt(x, 10));
+            let score = 0;
+            if (active_sec != null && pn === active_sec) score += 100000;
+            if (active_sub != null && pn === active_sec) {
+                if (cn === active_sub) score += 20000;
+                else if (cn === active_sub + 1) score += 15000;
+            } else if (active_sub == null && pn === active_sec && cn === 1) {
+                score += 10000;
+            }
+            score += (subCountInSec.get(key) || 0);
+            return score;
+        };
+        return [...hits].sort((a, b) => score_of(b) - score_of(a))[0];
+    };
 
     const sections = new Map();
     const ensureSection = (num) => {
@@ -2935,20 +3069,24 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
     let curSub = null;
     perSlide.forEach(({ n, secs, subs }) => {
         const secHits = Array.from(secs).filter(k => secKeys.has(k));
-        const subHits = Array.from(subs).filter(k => subKeys.has(k));
+        const subHits = Array.from(subs).filter(k => subKeys.has(k) && is_slide_in_sec_range(parseInt(k.split('.')[0], 10), n));
         // 여러 절이 한꺼번에 나열된 슬라이드 = 목차/간지 → 구간에 넣지 않는다
         if (tocSlidesSet.has(n) || secHits.length >= 3 || subHits.length >= 4) { curSec = null; curSub = null; return; }
-        const byCount = (map) => (a, b) => (map.get(b) || 0) - (map.get(a) || 0);
         if (secHits.length > 0) {
-            const num = parseInt(secHits.sort(byCount(secCount))[0].split('|')[0], 10);
+            const num = parseInt(secHits.sort(by_count(secCount))[0].split('|')[0], 10);
             if (num !== curSec) curSub = null;
             curSec = num;
         }
         if (subHits.length > 0) {
-            const key = subHits.sort(byCount(subCountInSec))[0];
-            const [secNum, subNum] = key.split('|')[0].split('.').map(x => parseInt(x, 10));
-            curSec = secNum;
-            curSub = subNum;
+            const matched_sub_hits = (secHits.length > 0 && curSec != null)
+                ? subHits.filter(k => parseInt(k.split('.')[0], 10) === curSec)
+                : subHits;
+            if (matched_sub_hits.length > 0) {
+                const key = pick_best_sub_hit(matched_sub_hits, curSec, curSub);
+                const [secNum, subNum] = key.split('|')[0].split('.').map(x => parseInt(x, 10));
+                curSec = secNum;
+                curSub = subNum;
+            }
         }
         if (curSec == null) return;
         const sec = ensureSection(curSec);
@@ -2958,6 +3096,21 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
             if (!sec.subsections.has(curSub)) sec.subsections.set(curSub, { num: curSub, title: subTitle, pages: [] });
             sec.subsections.get(curSub).pages.push(n);
         }
+    });
+
+    // 앞선 항 본문에 뒤쪽 항 제목이 우연히 언급되어 시작쪽이 역전된 외딴 슬라이드 제거 (예: 6.1 구간의 슬라이드가 6.4 시작쪽으로 잡히는 현상 방지)
+    sections.forEach(sec => {
+        const ordered_subs = Array.from(sec.subsections.values()).sort((a, b) => a.num - b.num);
+        let prev_sub_start = -Infinity;
+        ordered_subs.forEach(sub => {
+            if (sub.pages.length > 1 && sub.pages[0] < prev_sub_start) {
+                const after_prev_pages = sub.pages.filter(p => p >= prev_sub_start);
+                if (after_prev_pages.length > 0) sub.pages = after_prev_pages;
+            }
+            if (sub.pages.length > 0 && sub.pages[0] > prev_sub_start) {
+                prev_sub_start = sub.pages[0];
+            }
+        });
     });
 
     // 절 안에 x.2 이상은 있는데 x.1 등 앞선 항이 누락된 경우 보완 (목차 슬라이드 subToc / 3단 번호 / 절 첫 슬라이드 '개요')
