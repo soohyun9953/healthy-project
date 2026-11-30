@@ -2718,27 +2718,38 @@ function extractUnnumberedTocTitles(pageMap = {}, chapterTitle = '') {
 }
 
 // 슬라이드별 상단 경로("1. 환경분석 개요", "1.1 분석목적 및 대상")로 절/항과 해당 슬라이드 구간을 구한다
-const SECTION_HEADING_REGEX = /^0?([1-9]\d?)\.\s*([^\d\s.][^\n]{1,38})$/;
-const SUBSECTION_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})\.?\s+(\S[^\n]{1,38})$/;
+const SECTION_HEADING_REGEX = /^0?([1-9]\d?)\.\s*([^\d\s.][^\n]{1,58})$/;
+const SUBSECTION_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})(?!\.\d)\.?(?:\s+|(?=[가-힣]))(\S[^\n]{1,58})$/;
+const stripSlidePartSuffix = (t) => String(t || '').replace(/\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/, '').trim();
 
 export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = new Map()) {
     const slideNums = Object.keys(pageMap).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
     const secCount = new Map();
     const subCount = new Map();
-    const keySlides = new Map(); // 'num|title' → 나온 슬라이드 번호들
+    const keySlidesAll = new Map(); // 'num|title' → 나온 모든 슬라이드 번호들
+    const isTocText = (p) => /^\s*(목\s*차|CONTENTS|INDEX)\s*$/i.test(p.trim());
+    const explicitTocSlides = new Set();
+
     const perSlide = slideNums.map(n => {
         const secs = new Set();
         const subs = new Set();
-        (pageMap[n] || []).forEach(raw => {
+        const rawList = pageMap[n] || [];
+        if (rawList.some(isTocText)) explicitTocSlides.add(n);
+        rawList.forEach(raw => {
             const p = raw.trim();
             let m = p.match(SUBSECTION_HEADING_REGEX);
-            if (m) { subs.add(`${parseInt(m[1], 10)}.${parseInt(m[2], 10)}|${m[3].trim()}`); return; }
+            if (m) {
+                const title = stripSlidePartSuffix(m[3]);
+                if (title) subs.add(`${parseInt(m[1], 10)}.${parseInt(m[2], 10)}|${title}`);
+                return;
+            }
             m = p.match(SECTION_HEADING_REGEX);
-            if (m) secs.add(`${parseInt(m[1], 10)}|${m[2].trim()}`);
+            if (m) {
+                const title = stripSlidePartSuffix(m[2]);
+                if (title) secs.add(`${parseInt(m[1], 10)}|${title}`);
+            }
         });
-        // 슬라이드 위치는 목차 슬라이드(절 제목이 3개 이상 나열)를 빼고 기록
-        const isToc = secs.size >= 3 || subs.size >= 4;
-        const at = (k) => { if (isToc) return; if (!keySlides.has(k)) keySlides.set(k, []); keySlides.get(k).push(n); };
+        const at = (k) => { if (!keySlidesAll.has(k)) keySlidesAll.set(k, []); keySlidesAll.get(k).push(n); };
         secs.forEach(k => { secCount.set(k, (secCount.get(k) || 0) + 1); at(k); });
         subs.forEach(k => { subCount.set(k, (subCount.get(k) || 0) + 1); at(k); });
         return { n, secs, subs };
@@ -2758,6 +2769,22 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
     };
     const secBest = bestTitle(secCount);
     const subBest = bestTitle(subCount);
+
+    // 실제 목차 슬라이드 판별 (명시적 목차 마커 또는 검증된 절 3개 이상 / 검증된 항 4개 이상 나열)
+    // 본문에 단순 번호 목록("1. ~", "2. ~", "3. ~")이 있는 정상 슬라이드(예: 2.1 개요)를 목차 슬라이드로 오판하지 않도록 방지
+    const verifiedSecKeys = new Set(Array.from(secBest.values()).map(v => v.key));
+    const verifiedSubKeys = new Set(Array.from(subBest.values()).map(v => v.key));
+    const tocSlidesSet = new Set(explicitTocSlides);
+    perSlide.forEach(({ n, secs, subs }) => {
+        const vSecs = Array.from(secs).filter(k => verifiedSecKeys.has(k)).length;
+        const vSubs = Array.from(subs).filter(k => verifiedSubKeys.has(k)).length;
+        if (vSecs >= 3 || vSubs >= 4) tocSlidesSet.add(n);
+    });
+    const keySlides = new Map();
+    keySlidesAll.forEach((slides, k) => {
+        const nonToc = slides.filter(n => !tocSlidesSet.has(n));
+        if (nonToc.length) keySlides.set(k, nonToc);
+    });
     // 한 슬라이드뿐인 절·항(예: '1. 현황분석 개요' 1장, '2.1 …' 1장)도 슬라이드 순서가 맞으면 채택
     // - 절: 인식된 절 번호 사이·앞의 빈 번호이거나 목차 슬라이드에 같은 번호가 있을 때
     // - 항: 상위 절 구간 안에 있고, 앞·뒤 번호 항 사이의 슬라이드이며, 이웃 번호(n-1 또는 n+1) 항이 있을 때
@@ -2824,11 +2851,13 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
             const hasNeighbor = sibs.has(x.cn - 1) || sibs.has(x.cn + 1) || (x.cn === 1 && sibs.size > 0);
             if (!hasNeighbor) return;
             const pStart = secStart.get(x.pn) ?? -Infinity;
+            const prevSec = Array.from(secStart.entries()).filter(([k]) => k < x.pn).sort((a, b) => b[0] - a[0])[0];
+            const effectivePStart = (x.cn === 1 && prevSec) ? Math.min(pStart, prevSec[1] + 1) : pStart;
             const nextSec = Array.from(secStart.entries()).filter(([k]) => k > x.pn).sort((a, b) => a[0] - b[0])[0];
             const pEnd = nextSec ? nextSec[1] : Infinity;
             const lowerS = Math.max(-Infinity, ...Array.from(sibs.entries()).filter(([c]) => c < x.cn).map(([, sl]) => sl));
             const upperS = Math.min(Infinity, ...Array.from(sibs.entries()).filter(([c]) => c > x.cn).map(([, sl]) => sl));
-            const ok = x.list.filter(c => c.slide >= pStart && c.slide < pEnd && c.slide >= lowerS && c.slide <= upperS)
+            const ok = x.list.filter(c => c.slide >= effectivePStart && c.slide < pEnd && c.slide >= lowerS && c.slide <= upperS)
                 .sort((a, b) => a.slide - b.slide);
             if (!ok.length) return;
             subBest.set(x.num, ok[0]);

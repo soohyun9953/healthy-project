@@ -990,8 +990,9 @@ export function fillTemplateSlides({ templateXml, layoutXfrms, slideSize, items,
             const label = `${chapter.roman ? `${chapter.roman}. ` : ''}${chapter.title || ''}${pages.length > 1 ? ` (${pi + 1}/${pages.length})` : ''}`;
             det.mentions.forEach(m => setLeafText(m.el, m.text.replace(det.mentionRe, label)));
         }
-        if (det.chapterCount && chapter.counts) {
-            setLeafText(det.chapterCount.el, countLabel(chapter.counts.sections, chapter.counts.subsections, /항/.test(det.chapterCount.text)));
+        if (det.chapterCount) {
+            // 'N개 절 · M개 항' 하단 건수 표기 삭제
+            setLeafText(det.chapterCount.el, '');
         }
         if (det.chapterRoman) setLeafText(det.chapterRoman.el, chapter.roman || '', tokenMode ? chapterTokens : null);
         if (det.chapterTitle) {
@@ -1270,16 +1271,13 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
         chs.forEach((c, i) => { grid.push(numW, titleW); if (i < n - 1) grid.push(Math.round(gap)); });
         const spacer = (bodyRow) => cellXml({ borders: bodyRow ? { l: bodyLine, r: bodyLine } : {}, mar: { l: 0, r: 0, t: 0, b: 0 } });
 
-        // 머리 행
+        // 머리 행 (하단 'N개 절 · M개 항' 건수 문구 제외)
         let headCells = '';
         chs.forEach((c, i) => {
-            const secs = secsOf(c);
-            const subs = secs.reduce((m, sx) => m + (sx.subsections || []).filter(x => x.include !== false).length, 0);
             const titleScale = Math.min(1, ((colW - 2 * 0.12 * IN) / IN) / Math.max(0.01, textWidthIn(c.title, szOf(rp.title), true)));
             const paras = (tc.word ? para(rp.word, tc.word.text.trim(), 'r') : '')
                 + para(rp.roman, c.roman || String(c.num ?? ''), 'l')
-                + para(tuneRPr(rp.title, { scale: Math.max(0.7, titleScale) }), c.title, 'l')
-                + (tc.count ? para(rp.count, countLabel(secs.length, subs, withSub), 'l') : '');
+                + para(tuneRPr(rp.title, { scale: Math.max(0.7, titleScale) }), c.title, 'l');
             headCells += cellXml({ paras, fillColor: headFill, span: 2, mar: { l: Math.round(0.12 * IN), r: Math.round(0.1 * IN), t: Math.round(0.06 * IN), b: Math.round(0.06 * IN) }, anchor: 't' });
             headCells += cellXml({ hMerge: true, fillColor: headFill });
             if (i < n - 1) headCells += spacer(false);
@@ -1449,9 +1447,8 @@ function fillChapterPanel(panel, c) {
         wrapSlotTitle({ chapterTitle: panel.title, outsideLeaves: panel.outside.filter(l => l !== panel.roman) }, c.title);
     }
     if (panel.count) {
-        const secs = (c.sections || []).filter(x => x.include !== false);
-        const subs = secs.reduce((n, x) => n + (x.subsections || []).filter(y => y.include !== false).length, 0);
-        setLeafText(panel.count.el, countLabel(secs.length, subs, /항/.test(panel.count.text)));
+        // 'N개 절 · M개 항' 하단 건수 표기 삭제
+        setLeafText(panel.count.el, '');
     }
 }
 
@@ -1471,7 +1468,7 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
     // 항목 순서: 장 → 절 → 항 (샘플에 있는 단계만)
     const seq = [];
     chapters.forEach((c, ci) => {
-        const chItem = { kind: 'ch', ci, num: c.roman || NUM_TO_ROMAN[c.num] || String(c.num ?? ''), title: c.title, page: c.startLabel };
+        const chItem = { kind: 'ch', ci, num: c.roman || NUM_TO_ROMAN[c.num] || String(c.num ?? ''), title: c.title, page: '' };
         if (templates.ch) seq.push(chItem);
         c.sections.filter(s => s.include !== false).forEach(s => {
             const secItem = { kind: 'sec', ci, num: String(s.num), title: s.title, page: s.startLabel, ch: chItem };
@@ -1572,7 +1569,7 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
             rows.forEach(it => add(it.kind, tr => {
                 setCell(tr, det.numCol, it.num);
                 setCell(tr, det.titleCol, it.title);
-                if (det.pageCol >= 0) setCell(tr, det.pageCol, showPage ? (it.page || '') : '');
+                if (det.pageCol >= 0) setCell(tr, det.pageCol, (showPage && it.kind !== 'ch') ? (it.page || '') : '');
             }));
             const xf = readXfrm(t.frame.el);
             if (xf) xf.extEl.setAttribute('cy', String(h));
@@ -1682,7 +1679,7 @@ export async function buildTocPptx({ sampleFile, chapters, options = {} }) {
             { level, num: s.num, parentNum: withChapterParent ? ch.num : null, title: s.title, page: s.startLabel },
             ...(level + 1 < L ? s.subsections.map(x => ({ level: level + 1, num: x.num, parentNum: s.num, title: x.title, page: x.startLabel })) : [])
         ]);
-        const chapterItem = (ch, k) => ({ level: 0, isChapter: true, num: ch.num ?? (k + 1), roman: ch.roman, title: ch.title, page: ch.startLabel });
+        const chapterItem = (ch, k) => ({ level: 0, isChapter: true, num: ch.num ?? (k + 1), roman: ch.roman, title: ch.title, page: '' });
         if (mode === 'overview') return included.flatMap((ch, k) => [chapterItem(ch, k), ...(L >= 2 ? secItems(ch, 1, true) : [])]);
         return desc.topIsChapter ? [chapterItem(c, i), ...secItems(c, 1, true)] : secItems(c, 0, false);
     };
