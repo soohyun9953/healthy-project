@@ -1134,10 +1134,15 @@ export async function processPptBatch(pptFile, options) {
         bulletSpacingCustomVal = undefined,  // 하위 호환
         removeEmptyParasInBullets = true,
         unifyBulletLineSpacing = true,
-        bulletLineSpacingVal = '1.0'
+        bulletLineSpacingVal = '1.0',
+        applyDocMetadata = false,
+        docMetaTitle = '',
+        docMetaCreator = ''
     } = options;
 
-    if (replaceRules.length === 0 && fontRules.length === 0 && !applyDesign && fontSizeRules.length === 0 && !roundFontSizes && !optimizeTableFont && !applyTableDesign && !applySpecialCharClean && !add_title_page_numbers && !add_space_before_parenthesis && !fix_title_numbering && (!textColorRulesStr || !textColorRulesStr.trim()) && !preventWordWrap && !clearAltText && !fixLangErrFlags && !clearSpeakerNotes && !applyFormatReset && !applyBulletSpacing && (customFirstSlideNum === null || customFirstSlideNum === undefined)) {
+    const hasDocMetaChange = applyDocMetadata && ((docMetaTitle && docMetaTitle.trim()) || (docMetaCreator && docMetaCreator.trim()));
+
+    if (replaceRules.length === 0 && fontRules.length === 0 && !applyDesign && fontSizeRules.length === 0 && !roundFontSizes && !optimizeTableFont && !applyTableDesign && !applySpecialCharClean && !add_title_page_numbers && !add_space_before_parenthesis && !fix_title_numbering && (!textColorRulesStr || !textColorRulesStr.trim()) && !preventWordWrap && !clearAltText && !fixLangErrFlags && !clearSpeakerNotes && !applyFormatReset && !applyBulletSpacing && !hasDocMetaChange && (customFirstSlideNum === null || customFirstSlideNum === undefined)) {
         throw new Error('적용할 변경 사항이 없습니다.');
     }
 
@@ -1306,6 +1311,56 @@ export async function processPptBatch(pptFile, options) {
     let totalEmptyParasRemoved = 0;
     let totalNumberingFixed = 0;
     let totalTitlePageNumsUpdated = 0;
+    let docMetadataUpdated = false;
+    let appliedDocMetaTitle = '';
+    let appliedDocMetaCreator = '';
+
+    // 💡 [옵션 Q: PPT 파일 정보(문서 속성: 제목 · 만든이) 일괄 변경 (docProps/core.xml)]
+    if (hasDocMetaChange) {
+        const DC_NS = 'http://purl.org/dc/elements/1.1/';
+        const CP_NS = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
+        const trimmedTitle = (docMetaTitle || '').trim();
+        const trimmedCreator = (docMetaCreator || '').trim();
+
+        const defaultCoreXml =
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<cp:coreProperties xmlns:cp="${CP_NS}" xmlns:dc="${DC_NS}" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>`;
+
+        const corePath = 'docProps/core.xml';
+        const existingCore = zip.file(corePath);
+        const coreXmlStr = existingCore ? existingCore.asText() : defaultCoreXml;
+        const coreDoc = parser.parseFromString(coreXmlStr, 'application/xml');
+        const rootEl = coreDoc.documentElement;
+
+        if (rootEl && coreDoc.getElementsByTagName('parsererror').length === 0) {
+            const setCoreProp = (nsUri, prefix, localName, value) => {
+                let node = coreDoc.getElementsByTagNameNS('*', localName)[0]
+                    || coreDoc.getElementsByTagName(`${prefix}:${localName}`)[0];
+                if (!node) {
+                    node = coreDoc.createElementNS(nsUri, `${prefix}:${localName}`);
+                    rootEl.appendChild(node);
+                }
+                node.textContent = value;
+            };
+
+            if (trimmedTitle) {
+                setCoreProp(DC_NS, 'dc', 'title', trimmedTitle);
+                appliedDocMetaTitle = trimmedTitle;
+                docMetadataUpdated = true;
+            }
+            if (trimmedCreator) {
+                setCoreProp(DC_NS, 'dc', 'creator', trimmedCreator);
+                setCoreProp(CP_NS, 'cp', 'lastModifiedBy', trimmedCreator);
+                appliedDocMetaCreator = trimmedCreator;
+                docMetadataUpdated = true;
+            }
+
+            if (docMetadataUpdated) {
+                zip.file(corePath, serializer.serializeToString(coreDoc));
+                hasChanges = true;
+            }
+        }
+    }
 
     // 💡 [1단계: 모든 슬라이드 제목 괄호 앞 공백 전수 보정]
     // add_title_page_numbers 실행 여부나 동일 제목 반복 여부와 무관하게,
@@ -3204,6 +3259,9 @@ export async function processPptBatch(pptFile, options) {
     blob.totalEmptyParasRemoved = totalEmptyParasRemoved;
     blob.totalNumberingFixed = totalNumberingFixed;
     blob.totalTitlePageNumsUpdated = totalTitlePageNumsUpdated;
+    blob.docMetadataUpdated = docMetadataUpdated;
+    blob.appliedDocMetaTitle = appliedDocMetaTitle;
+    blob.appliedDocMetaCreator = appliedDocMetaCreator;
     blob.parseErrorFiles = parseErrorFiles;
 
     return blob;

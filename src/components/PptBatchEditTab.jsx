@@ -73,6 +73,13 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
     const [applyFormatReset, setApplyFormatReset] = useState(false); // 옵션 N: 슬라이드 서식 자동 다시 설정 (상단 목차 텍스트 맞춤: 중간)
     const [topHeaderMiddleAlign, setTopHeaderMiddleAlign] = useState(true); // 옵션 N 하위 옵션: 상단 목차 세로 중간 맞춤
     const [mergeToOneFile, setMergeToOneFile] = useState(false); // 옵션 P: 다중 PPT를 하나의 PPT 파일로 병합 (최하단)
+    const [applyDocMetadata, setApplyDocMetadata] = useState(false); // 옵션 Q: PPT 파일 정보(제목 · 만든이) 일괄 변경
+    const [docMetaTitle, setDocMetaTitle] = useState(() => {
+        try { return localStorage.getItem('ppt_doc_meta_title') || ''; } catch { return ''; }
+    });
+    const [docMetaCreator, setDocMetaCreator] = useState(() => {
+        try { return localStorage.getItem('ppt_doc_meta_creator') || ''; } catch { return ''; }
+    });
     const [isProcessingBatch, setIsProcessingBatch] = useState(false);
     const [processingStep, setProcessingStep] = useState(''); // 실시간 진행 단계 안내
     const [isDraggingBatch, setIsDraggingBatch] = useState(false);
@@ -123,7 +130,8 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
         applySequentialSlideNum ||
         applyFormatReset ||
         applyBulletSpacing ||
-        mergeToOneFile
+        mergeToOneFile ||
+        (applyDocMetadata && (docMetaTitle.trim() || docMetaCreator.trim()))
     );
 
     // 전체 옵션 일괄 선택/해제 핸들러
@@ -427,6 +435,14 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
             changes.push(`상단 목차 텍스트 맞춤(중간) 서식 재설정 ${count}개`);
         }
 
+        // 15. PPT 파일 정보(제목 · 만든이) 일괄 변경
+        if (applyDocMetadata && modifiedBlob.docMetadataUpdated) {
+            const parts = [];
+            if (modifiedBlob.appliedDocMetaTitle) parts.push(`제목: "${modifiedBlob.appliedDocMetaTitle}"`);
+            if (modifiedBlob.appliedDocMetaCreator) parts.push(`만든이: "${modifiedBlob.appliedDocMetaCreator}"`);
+            if (parts.length > 0) changes.push(`파일 정보 변경(${parts.join(', ')})`);
+        }
+
         if (changes.length > 0) {
             // 실질적인 변경이 하나라도 존재하는지 확인 (표 없음 제외)
             const hasRealChanges = (modifiedBlob.totalReplacedWords || 0) > 0 ||
@@ -444,6 +460,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                                   (clearSpeakerNotes && (modifiedBlob.totalNotesDeleted || 0) > 0) ||
                                   (applyFormatReset && (modifiedBlob.totalFormatResetCount || 0) > 0) ||
                                   (applySequentialSlideNum && modifiedBlob.appliedFirstSlideNum !== null && modifiedBlob.appliedFirstSlideNum !== undefined) ||
+                                  (applyDocMetadata && modifiedBlob.docMetadataUpdated) ||
                                   (applyTableDesignChecked && (modifiedBlob.totalTablesCount || 0) > 0);
 
             if (hasRealChanges) {
@@ -575,7 +592,10 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
             bulletIndentCm: parseFloat(bulletIndentCm) || 0.24,
             removeEmptyParasInBullets: removeEmptyParasInBullets,
             unifyBulletLineSpacing: unifyBulletLineSpacing,
-            bulletLineSpacingVal: bulletLineSpacingVal
+            bulletLineSpacingVal: bulletLineSpacingVal,
+            applyDocMetadata: applyDocMetadata,
+            docMetaTitle: docMetaTitle,
+            docMetaCreator: docMetaCreator
         });
 
         const buildDetailOptions = () => ({
@@ -2140,6 +2160,86 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     </label>
                     <div style={{ paddingLeft: '28px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
                         💡 여러 개의 PPT 파일을 일괄 수정한 뒤, <strong>순서대로 결합하여 1개의 PPTX 파일로 통합 저장</strong>합니다. (미선택 시 기본 개별 ZIP 압축 파일로 다운로드됩니다.)
+                    </div>
+                </div>
+
+                {/* 옵션 Q: PPT 파일 정보(제목 · 만든이) 일괄 변경 */}
+                <div style={{ background: 'var(--bg-secondary)', padding: '16px', borderRadius: '8px', border: '1px solid var(--panel-border)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
+                        <input
+                            id="checkbox-option-q"
+                            type="checkbox"
+                            checked={applyDocMetadata}
+                            onChange={(e) => setApplyDocMetadata(e.target.checked)}
+                            style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#a855f7' }}
+                        />
+                        옵션 Q: PPT 파일 정보(제목 · 만든이) 일괄 변경
+                    </label>
+                    <div style={{ paddingLeft: '28px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
+                        💡 PowerPoint <strong>[파일 ➔ 정보 ➔ 속성]</strong>에 저장되는 문서의 <strong>제목</strong>과 <strong>만든이(및 최종 수정한 사람)</strong> 메타데이터를 입력한 값으로 일괄 변경합니다. (비워둔 항목은 기존 값 유지)
+                    </div>
+                    <div style={{
+                        marginLeft: '28px',
+                        padding: '12px 16px',
+                        background: 'rgba(0, 0, 0, 0.22)',
+                        borderRadius: '8px',
+                        border: '1px solid var(--panel-border)',
+                        borderLeft: '3px solid ' + (applyDocMetadata ? '#a855f7' : 'rgba(255, 255, 255, 0.15)'),
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                        gap: '12px',
+                        opacity: applyDocMetadata ? 1 : 0.45,
+                        pointerEvents: applyDocMetadata ? 'auto' : 'none',
+                        transition: 'all 0.2s ease'
+                    }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <label htmlFor="input-doc-meta-title" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                파일 정보 제목 (dc:title)
+                            </label>
+                            <input
+                                id="input-doc-meta-title"
+                                type="text"
+                                value={docMetaTitle}
+                                disabled={!applyDocMetadata}
+                                onChange={(e) => {
+                                    setDocMetaTitle(e.target.value);
+                                    try { localStorage.setItem('ppt_doc_meta_title', e.target.value); } catch { /* ignore */ }
+                                }}
+                                placeholder="예: 공공의료 AI 정보화전략계획(ISP) 수립"
+                                style={{
+                                    padding: '8px 12px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--panel-border)',
+                                    background: 'var(--bg-primary)',
+                                    color: 'var(--text-primary)',
+                                    fontSize: '13px'
+                                }}
+                            />
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <label htmlFor="input-doc-meta-creator" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                만든이 (dc:creator / 최종 수정한 사람)
+                            </label>
+                            <input
+                                id="input-doc-meta-creator"
+                                type="text"
+                                value={docMetaCreator}
+                                disabled={!applyDocMetadata}
+                                onChange={(e) => {
+                                    setDocMetaCreator(e.target.value);
+                                    try { localStorage.setItem('ppt_doc_meta_creator', e.target.value); } catch { /* ignore */ }
+                                }}
+                                placeholder="예: ㈜한국아이티컨설팅"
+                                style={{
+                                    padding: '8px 12px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--panel-border)',
+                                    background: 'var(--bg-primary)',
+                                    color: 'var(--text-primary)',
+                                    fontSize: '13px'
+                                }}
+                            />
+                        </div>
                     </div>
                 </div>
 
