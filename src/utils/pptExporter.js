@@ -5,6 +5,45 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 
 /**
+ * 산출물 출력 파일명 생성:
+ * - 파일명 앞의 "수정_" / "단어수정_" 접두어를 제거하고,
+ * - 뒷부분에 버전 정보(v0.5, V1.2, v0.93(CD), v1.0_최종 등)가 있으면 마지막 숫자를 +1 증가시키며,
+ * - 버전 정보가 없으면 확장자 앞에 "_v0.1"을 추가합니다.
+ */
+export function buildNextVersionFileName(originalName) {
+    if (!originalName) return '산출물_v0.1.pptx';
+    const cleaned = String(originalName).replace(/^(?:단어수정|수정)[_\s-]+/, '');
+    const lastDot = cleaned.lastIndexOf('.');
+    const base = lastDot > 0 ? cleaned.slice(0, lastDot) : cleaned;
+    const ext = lastDot > 0 ? cleaned.slice(lastDot) : '';
+
+    const versionRe = /(^|[^a-zA-Z0-9])([vV]\.?)(\d+(?:\.\d+)*)(?=[^a-zA-Z0-9]*$|[_\-\s(（\[].*$)/g;
+    let lastMatch = null;
+    let m;
+    while ((m = versionRe.exec(base)) !== null) {
+        lastMatch = m;
+    }
+
+    if (lastMatch) {
+        const leading = lastMatch[1];
+        const vChar = lastMatch[2];
+        const verStr = lastMatch[3];
+        const parts = verStr.split('.');
+        const lastPart = parts[parts.length - 1];
+        const nextNum = parseInt(lastPart, 10) + 1;
+        const nextPart = (lastPart.length > 1 && lastPart.startsWith('0'))
+            ? String(nextNum).padStart(lastPart.length, '0')
+            : String(nextNum);
+        parts[parts.length - 1] = nextPart;
+        const replaced = `${leading}${vChar}${parts.join('.')}`;
+        const newBase = base.slice(0, lastMatch.index) + replaced + base.slice(lastMatch.index + lastMatch[0].length);
+        return `${newBase}${ext}`;
+    }
+
+    return `${base}_v0.1${ext}`;
+}
+
+/**
  * 사용자가 저장할 위치와 파일명을 선택할 수 있도록 다이얼로그를 띄워 저장합니다.
  * File System Access API를 지원하지 않는 브라우저에서는 기본 다운로드 방식으로 동작합니다.
  */
@@ -497,7 +536,7 @@ export async function applyTextDesignToPpt(pptFile, targetText) {
         mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     });
 
-    await saveFileWithLocationPicker(blob, `수정_${pptFile.name}`);
+    await saveFileWithLocationPicker(blob, buildNextVersionFileName(pptFile.name));
 }
 
 /**
@@ -611,7 +650,7 @@ export async function replaceWordsInPpt(pptFile, replaceRulesStr) {
         mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     });
 
-    await saveFileWithLocationPicker(blob, `단어수정_${pptFile.name}`);
+    await saveFileWithLocationPicker(blob, buildNextVersionFileName(pptFile.name));
 }
 
 /**

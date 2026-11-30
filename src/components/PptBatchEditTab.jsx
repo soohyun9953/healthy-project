@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Presentation, Upload, X, Settings, CheckCircle2, Loader2, Sparkles, Info, FilePlus2, ArrowUpDown, ChevronLeft, ChevronRight, Trash2, ToggleLeft, ToggleRight, AlertTriangle, Download } from 'lucide-react';
-import { processPptBatch, mergeMultiplePptx } from '../utils/pptExporter';
+import { processPptBatch, mergeMultiplePptx, buildNextVersionFileName } from '../utils/pptExporter';
 import JSZip from 'jszip';
 
 // 자연어(숫자 포함) 파일명 정렬 헬퍼 함수 (예: IV.4.1 -> IV.4.2 -> IV.4.10)
@@ -634,7 +634,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     setProcessingStep(`"${file.name}" 읽고 편집 처리 중...`);
                     const options = createBatchOptions(applySequentialSlideNum ? (parseInt(initialFirstSlideNum, 10) || 1) : null);
                     const modifiedBlob = await processPptBatch(file, options);
-                    const fileName = `수정_${file.name}`;
+                    const fileName = buildNextVersionFileName(file.name);
 
                     setProcessingStep(`"${fileName}" 저장 위치 선택 및 쓰기 중...`);
                     const saveRes = await saveBlobWithPickerOrFallback(modifiedBlob, fileName, false);
@@ -683,7 +683,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                         }
 
                         if (!mergeToOneFile) {
-                            zip.file(`수정_${file.name}`, modifiedBlob);
+                            zip.file(buildNextVersionFileName(file.name), modifiedBlob);
                         }
 
                         let detailMsg = buildBatchReportDetail(modifiedBlob, buildDetailOptions());
@@ -702,7 +702,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     if (mergeToOneFile) {
                         setProcessingStep(`${successCount}개 PPT 파일 병합 중...`);
                         const mergedBlob = await mergeMultiplePptx(modifiedBlobs);
-                        const mergedFileName = '통합_수정_PPT_산출물.pptx';
+                        const mergedFileName = '통합_PPT_산출물_v0.1.pptx';
                         setProcessingStep('통합 PPT 저장 중...');
                         const saveRes = await saveBlobWithPickerOrFallback(mergedBlob, mergedFileName, false);
                         finalOutputBlob = mergedBlob;
@@ -711,7 +711,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     } else {
                         setProcessingStep('ZIP 압축 파일 생성 중...');
                         const zipBlob = await zip.generateAsync({ type: 'blob' });
-                        const zipFileName = '수정_PPT_산출물_일괄다운로드.zip';
+                        const zipFileName = 'PPT_산출물_일괄다운로드_v0.1.zip';
                         setProcessingStep('ZIP 파일 저장 중...');
                         const saveRes = await saveBlobWithPickerOrFallback(zipBlob, zipFileName, true);
                         finalOutputBlob = zipBlob;
@@ -733,7 +733,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     : '';
                 if (batchPptFiles.length > 1) {
                     if (mergeToOneFile) {
-                        reportSuccess(`성공적으로 ${successCount}개의 파일을 일괄 편집하고 1개의 통합 PPT 파일(통합_수정_PPT_산출물.pptx)로 병합하여 저장했습니다.${fallbackNote}`);
+                        reportSuccess(`성공적으로 ${successCount}개의 파일을 일괄 편집하고 1개의 통합 PPT 파일(통합_PPT_산출물_v0.1.pptx)로 병합하여 저장했습니다.${fallbackNote}`);
                     } else {
                         reportSuccess(`성공적으로 ${successCount}개의 파일을 처리하여 ZIP 압축 파일로 다운로드했습니다.${fallbackNote}`);
                     }
