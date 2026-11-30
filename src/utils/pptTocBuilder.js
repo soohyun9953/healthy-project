@@ -1620,14 +1620,17 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
 // ─────────────────────────────────────────────────────────────────────────────
 const CT_SLIDE = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
 
-// 마무리: 바닥글 '목차-N' 쪽 표기, 주석의 '2026.11.21 … 기준' 날짜
+// 마무리: 바닥글 '목차-N' 쪽 표기, 하단 '※ 시작쪽: ... 기준' 주석 도형 삭제
 function finalizeSlide(xml, { footer, dateText }) {
     const doc = parseXml(xml);
     descendants(doc, 'sp').forEach(sp => {
         const t = leafText(sp);
         if (!t) return;
-        if (footer != null && /^\s*목\s*차\s*[-–]\s*[\dⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩA-Za-z]+([-–]\d+)?\s*$/.test(t)) setLeafText(sp, footer);
-        else if (dateText && /기준/.test(t) && /\d{4}\.\s?\d{1,2}\.\s?\d{1,2}/.test(t)) {
+        if (footer != null && /^\s*목\s*차\s*[-–]\s*[\dⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩA-Za-z]+([-–]\d+)?\s*$/.test(t)) {
+            setLeafText(sp, footer);
+        } else if (/시작쪽\s*[:：]|장별\s*통합본\s*연속\s*쪽번호/.test(t) || (/※/.test(t) && /기준/.test(t) && /\d{4}\.\s?\d{1,2}\.\s?\d{1,2}/.test(t))) {
+            sp.parentNode?.removeChild(sp);
+        } else if (dateText && /기준/.test(t) && /\d{4}\.\s?\d{1,2}\.\s?\d{1,2}/.test(t)) {
             descendants(sp, 't').forEach(n => { n.textContent = n.textContent.replace(/\d{4}\.\s?\d{1,2}\.\s?\d{1,2}/g, dateText); });
         }
     });

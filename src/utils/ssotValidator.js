@@ -2671,16 +2671,24 @@ function extractTocEntries(pageMap = {}) {
 
     const numeric = new Map();
     const roman = new Map();
+    const subToc = new Map(); // '2.1' → '개요'
     const addNumeric = (num, rawTitle) => {
         const title = rawTitle.trim();
         if (title.length >= 2 && title.length <= 40 && !numeric.has(num)) numeric.set(num, title);
+    };
+    const addSubToc = (pn, cn, rawTitle) => {
+        const title = rawTitle.trim().replace(/\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/, '').trim();
+        const key = `${pn}.${cn}`;
+        if (title.length >= 2 && title.length <= 50 && !subToc.has(key)) subToc.set(key, title);
     };
 
     const isFromTocSlide = tocSlides.length > 0;
     scanSlides.forEach(n => {
         const ps = pageMap[n] || [];
         ps.forEach((p, i) => {
-            let m = p.match(/^\s*0*([1-9][0-9]?)\.\s+(\D.*)$/);
+            let m = p.match(/^\s*0*([1-9][0-9]?)\.(\d{1,2})(?!\.\d)\.?\s+(\D.*)$/);
+            if (m) { addSubToc(parseInt(m[1], 10), parseInt(m[2], 10), m[3]); return; }
+            m = p.match(/^\s*0*([1-9][0-9]?)\.\s+(\D.*)$/);
             if (m) { addNumeric(parseInt(m[1], 10), m[2]); return; }
             m = p.match(/^\s*[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]\s*\.\s*([1-9][0-9]?)\.?\s+(\D.*)$/);
             if (m) { addNumeric(parseInt(m[1], 10), m[2]); return; }
@@ -2691,7 +2699,15 @@ function extractTocEntries(pageMap = {}) {
                 if (title.length >= 2 && title.length <= 40 && !roman.has(num)) roman.set(num, `${m[1]}. ${title}`);
                 return;
             }
-            // 번호 토큰과 제목이 별도 문단으로 나뉜 목차 (예: "1" / "환경분석 개요")는 명시적 목차 슬라이드에서만 허용
+            // 번호 토큰과 제목이 별도 문단으로 나뉜 목차 (예: "1" / "환경분석 개요", "2.1" / "개요")는 명시적 목차 슬라이드에서만 허용
+            if (isFromTocSlide && /^0?[1-9][0-9]?\.\d{1,2}\.?$/.test(p.trim())) {
+                const next = (ps[i + 1] || '').trim();
+                if (next && !/^\d+(\.\d+)?$/.test(next) && !isTocMarker(next) && !/CHAPTER/i.test(next)) {
+                    const [pn, cn] = p.trim().replace(/\.$/, '').split('.').map(x => parseInt(x, 10));
+                    addSubToc(pn, cn, next);
+                }
+                return;
+            }
             if (isFromTocSlide && /^0?[1-9]$/.test(p.trim())) {
                 const next = (ps[i + 1] || '').trim();
                 if (next && !/^\d+$/.test(next) && !isTocMarker(next) && !/CHAPTER/i.test(next)) {
@@ -2702,7 +2718,7 @@ function extractTocEntries(pageMap = {}) {
     });
 
     const toList = map => Array.from(map.entries()).sort((a, b) => a[0] - b[0]).map(([num, title]) => ({ num, title }));
-    return { numericToc: toList(numeric), romanToc: toList(roman) };
+    return { numericToc: toList(numeric), romanToc: toList(roman), subToc };
 }
 
 // 목차 슬라이드의 번호 없는 제목 목록 (예: "환경분석 개요" / "내·외부 환경분석" / "법·제도 분석" …, 번호 도형은 별도)
@@ -2720,13 +2736,15 @@ function extractUnnumberedTocTitles(pageMap = {}, chapterTitle = '') {
 // 슬라이드별 상단 경로("1. 환경분석 개요", "1.1 분석목적 및 대상")로 절/항과 해당 슬라이드 구간을 구한다
 const SECTION_HEADING_REGEX = /^0?([1-9]\d?)\.\s*([^\d\s.][^\n]{1,58})$/;
 const SUBSECTION_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})(?!\.\d)\.?(?:\s+|(?=[가-힣]))(\S[^\n]{1,58})$/;
+const THIRD_LEVEL_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})\.(\d{1,2})\.?\s+(\S[^\n]{1,58})$/;
 const stripSlidePartSuffix = (t) => String(t || '').replace(/\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/, '').trim();
 
-export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = new Map()) {
+export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = new Map(), subTocTitles = new Map()) {
     const slideNums = Object.keys(pageMap).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
     const secCount = new Map();
     const subCount = new Map();
     const keySlidesAll = new Map(); // 'num|title' → 나온 모든 슬라이드 번호들
+    const thirdLevelSlides = new Map(); // 'pn.cn' → [{ slide, title }]
     const isTocText = (p) => /^\s*(목\s*차|CONTENTS|INDEX)\s*$/i.test(p.trim());
     const explicitTocSlides = new Set();
 
@@ -2735,12 +2753,31 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         const subs = new Set();
         const rawList = pageMap[n] || [];
         if (rawList.some(isTocText)) explicitTocSlides.add(n);
-        rawList.forEach(raw => {
+        rawList.forEach((raw, idx) => {
             const p = raw.trim();
+            let m3 = p.match(THIRD_LEVEL_HEADING_REGEX);
+            if (m3) {
+                const subCode = `${parseInt(m3[1], 10)}.${parseInt(m3[2], 10)}`;
+                const t3 = stripSlidePartSuffix(m3[4]);
+                if (t3) {
+                    if (!thirdLevelSlides.has(subCode)) thirdLevelSlides.set(subCode, []);
+                    thirdLevelSlides.get(subCode).push({ slide: n, title: t3 });
+                }
+                return;
+            }
             let m = p.match(SUBSECTION_HEADING_REGEX);
             if (m) {
                 const title = stripSlidePartSuffix(m[3]);
                 if (title) subs.add(`${parseInt(m[1], 10)}.${parseInt(m[2], 10)}|${title}`);
+                return;
+            }
+            // 번호("2.1")와 제목("개요")이 인접 문단/도형으로 분리된 경우 지원
+            if (/^0?[1-9]\d?\.\d{1,2}\.?$/.test(p)) {
+                const next = stripSlidePartSuffix(rawList[idx + 1] || '');
+                if (next && next.length >= 2 && next.length <= 45 && /^[가-힣A-Za-z(]/.test(next) && !isTocText(next)) {
+                    const [pn, cn] = p.replace(/\.$/, '').split('.').map(x => parseInt(x, 10));
+                    subs.add(`${pn}.${cn}|${next}`);
+                }
                 return;
             }
             m = p.match(SECTION_HEADING_REGEX);
@@ -2768,27 +2805,19 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         return best;
     };
     const secBest = bestTitle(secCount);
-    const subBest = bestTitle(subCount);
 
-    // 실제 목차 슬라이드 판별 (명시적 목차 마커 또는 검증된 절 3개 이상 / 검증된 항 4개 이상 나열)
-    // 본문에 단순 번호 목록("1. ~", "2. ~", "3. ~")이 있는 정상 슬라이드(예: 2.1 개요)를 목차 슬라이드로 오판하지 않도록 방지
+    // 실제 목차 슬라이드 판별 (명시적 목차 마커 또는 검증된 절 3개 이상 나열)
     const verifiedSecKeys = new Set(Array.from(secBest.values()).map(v => v.key));
-    const verifiedSubKeys = new Set(Array.from(subBest.values()).map(v => v.key));
     const tocSlidesSet = new Set(explicitTocSlides);
-    perSlide.forEach(({ n, secs, subs }) => {
+    perSlide.forEach(({ n, secs }) => {
         const vSecs = Array.from(secs).filter(k => verifiedSecKeys.has(k)).length;
-        const vSubs = Array.from(subs).filter(k => verifiedSubKeys.has(k)).length;
-        if (vSecs >= 3 || vSubs >= 4) tocSlidesSet.add(n);
+        if (vSecs >= 3) tocSlidesSet.add(n);
     });
     const keySlides = new Map();
     keySlidesAll.forEach((slides, k) => {
         const nonToc = slides.filter(n => !tocSlidesSet.has(n));
         if (nonToc.length) keySlides.set(k, nonToc);
     });
-    // 한 슬라이드뿐인 절·항(예: '1. 현황분석 개요' 1장, '2.1 …' 1장)도 슬라이드 순서가 맞으면 채택
-    // - 절: 인식된 절 번호 사이·앞의 빈 번호이거나 목차 슬라이드에 같은 번호가 있을 때
-    // - 항: 상위 절 구간 안에 있고, 앞·뒤 번호 항 사이의 슬라이드이며, 이웃 번호(n-1 또는 n+1) 항이 있을 때
-    // 같은 번호에 제목 후보가 여럿이면(본문 번호 목록 등) 목차 제목 → 슬라이드 순서로 하나를 고름
     const singlesOf = (countMap, best) => {
         const out = new Map();
         countMap.forEach((cnt, key) => {
@@ -2820,7 +2849,6 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         const n = parseInt(num, 10);
         const toc = tocTitles.get(n);
         const tocHits = toc ? list.filter(c => normalizeForMatch(c.title) === normalizeForMatch(toc)) : [];
-        // 앞·뒤 번호 절의 첫 슬라이드 사이에 있는 후보만
         const known = Array.from(secBest.entries()).map(([k, v]) => ({ n: Number(k), s: firstSlide(v) }));
         const lower = known.filter(k => k.n < n).sort((a, b) => b.n - a.n)[0];
         const upper = known.filter(k => k.n > n).sort((a, b) => a.n - b.n)[0];
@@ -2831,7 +2859,34 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         if (n < secMax || tocMatch || hasAllSequentialFromOne(n)) secBest.set(num, pick);
     });
     const secStart = new Map(Array.from(secBest.entries()).map(([k, v]) => [Number(k), firstSlide(v)]));
-    const subSingles = singlesOf(subCount, subBest);
+
+    // 각 절의 슬라이드 구간 [start, end) 안에서만 항(subCountInSec)을 카운트하여 다른 절 본문의 가짜 번호("2.1 ...")가 진짜 항을 선점하는 버그 방지
+    const secOrdered = Array.from(secStart.entries()).sort((a, b) => a[0] - b[0]);
+    const secRange = new Map();
+    secOrdered.forEach(([pn, st], idx) => {
+        const next = secOrdered[idx + 1];
+        const prev = secOrdered[idx - 1];
+        secRange.set(pn, {
+            start: st,
+            prevStart: prev ? prev[1] : -Infinity,
+            end: next ? next[1] : Infinity
+        });
+    });
+    const subCountInSec = new Map();
+    perSlide.forEach(({ n, subs }) => {
+        if (tocSlidesSet.has(n)) return;
+        subs.forEach(k => {
+            const pn = parseInt(k.split('.')[0], 10);
+            const rng = secRange.get(pn);
+            if (!rng) return;
+            const lo = Math.min(rng.start, rng.prevStart + 1);
+            if (n >= lo && n < rng.end) {
+                subCountInSec.set(k, (subCountInSec.get(k) || 0) + 1);
+            }
+        });
+    });
+    const subBest = bestTitle(subCountInSec);
+    const subSingles = singlesOf(subCountInSec, subBest);
     const knownSub = new Map(); // parent → Map(child → firstSlide)
     subBest.forEach((v, num) => {
         const [pn, cn] = num.split('.').map(x => parseInt(x, 10));
@@ -2850,19 +2905,20 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
             const sibs = knownSub.get(x.pn) || new Map();
             const hasNeighbor = sibs.has(x.cn - 1) || sibs.has(x.cn + 1) || (x.cn === 1 && sibs.size > 0);
             if (!hasNeighbor) return;
-            const pStart = secStart.get(x.pn) ?? -Infinity;
-            const prevSec = Array.from(secStart.entries()).filter(([k]) => k < x.pn).sort((a, b) => b[0] - a[0])[0];
-            const effectivePStart = (x.cn === 1 && prevSec) ? Math.min(pStart, prevSec[1] + 1) : pStart;
-            const nextSec = Array.from(secStart.entries()).filter(([k]) => k > x.pn).sort((a, b) => a[0] - b[0])[0];
-            const pEnd = nextSec ? nextSec[1] : Infinity;
+            const rng = secRange.get(x.pn);
+            const pStart = rng ? rng.start : -Infinity;
+            const effectivePStart = (x.cn === 1 && rng && isFinite(rng.prevStart)) ? Math.min(pStart, rng.prevStart + 1) : pStart;
+            const pEnd = rng ? rng.end : Infinity;
             const lowerS = Math.max(-Infinity, ...Array.from(sibs.entries()).filter(([c]) => c < x.cn).map(([, sl]) => sl));
             const upperS = Math.min(Infinity, ...Array.from(sibs.entries()).filter(([c]) => c > x.cn).map(([, sl]) => sl));
             const ok = x.list.filter(c => c.slide >= effectivePStart && c.slide < pEnd && c.slide >= lowerS && c.slide <= upperS)
                 .sort((a, b) => a.slide - b.slide);
             if (!ok.length) return;
-            subBest.set(x.num, ok[0]);
+            const tocSub = subTocTitles.get(x.num);
+            const pick = (tocSub && ok.find(c => normalizeForMatch(c.title) === normalizeForMatch(tocSub))) || ok[0];
+            subBest.set(x.num, pick);
             if (!knownSub.has(x.pn)) knownSub.set(x.pn, new Map());
-            knownSub.get(x.pn).set(x.cn, ok[0].slide);
+            knownSub.get(x.pn).set(x.cn, pick.slide);
             changed = true;
         });
     }
@@ -2881,7 +2937,7 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         const secHits = Array.from(secs).filter(k => secKeys.has(k));
         const subHits = Array.from(subs).filter(k => subKeys.has(k));
         // 여러 절이 한꺼번에 나열된 슬라이드 = 목차/간지 → 구간에 넣지 않는다
-        if (secHits.length >= 3 || subHits.length >= 4) { curSec = null; curSub = null; return; }
+        if (tocSlidesSet.has(n) || secHits.length >= 3 || subHits.length >= 4) { curSec = null; curSub = null; return; }
         const byCount = (map) => (a, b) => (map.get(b) || 0) - (map.get(a) || 0);
         if (secHits.length > 0) {
             const num = parseInt(secHits.sort(byCount(secCount))[0].split('|')[0], 10);
@@ -2889,7 +2945,7 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
             curSec = num;
         }
         if (subHits.length > 0) {
-            const key = subHits.sort(byCount(subCount))[0];
+            const key = subHits.sort(byCount(subCountInSec))[0];
             const [secNum, subNum] = key.split('|')[0].split('.').map(x => parseInt(x, 10));
             curSec = secNum;
             curSub = subNum;
@@ -2901,6 +2957,44 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
             const subTitle = subBest.get(`${curSec}.${curSub}`)?.title || '';
             if (!sec.subsections.has(curSub)) sec.subsections.set(curSub, { num: curSub, title: subTitle, pages: [] });
             sec.subsections.get(curSub).pages.push(n);
+        }
+    });
+
+    // 절 안에 x.2 이상은 있는데 x.1 등 앞선 항이 누락된 경우 보완 (목차 슬라이드 subToc / 3단 번호 / 절 첫 슬라이드 '개요')
+    sections.forEach(sec => {
+        const subNums = Array.from(sec.subsections.keys()).sort((a, b) => a - b);
+        if (subNums.length === 0) return;
+        const maxSub = subNums[subNums.length - 1];
+        for (let cn = 1; cn < maxSub; cn++) {
+            if (sec.subsections.has(cn)) continue;
+            const code = `${sec.num}.${cn}`;
+            const nextSubNum = subNums.find(k => k > cn);
+            const prevSubNum = [...subNums].reverse().find(k => k < cn);
+            const nextStart = nextSubNum != null ? Math.min(...sec.subsections.get(nextSubNum).pages) : Infinity;
+            const prevEnd = prevSubNum != null ? Math.max(...sec.subsections.get(prevSubNum).pages) : -Infinity;
+            const gapPages = sec.pages.filter(p => p > prevEnd && p < nextStart);
+            if (gapPages.length === 0) continue;
+
+            // 1) 목차 슬라이드에서 추출된 항 제목
+            let title = subTocTitles.get(code) || '';
+            // 2) 해당 구간 슬라이드에 3단 번호(예: 2.1.1 ...)가 있는 경우
+            if (!title) {
+                const t3 = (thirdLevelSlides.get(code) || []).find(item => gapPages.includes(item.slide));
+                if (t3) title = t3.title;
+            }
+            // 3) x.1이 빠졌고 절 첫 슬라이드(gapPages[0])에 '개요' 문구가 있는 경우 (예: Ⅳ-8 '2.1 개요')
+            if (!title && cn === 1) {
+                const firstGapPs = (pageMap[gapPages[0]] || []).map(s => String(s).trim());
+                const overviewLine = firstGapPs.find(s => s.length >= 2 && s.length <= 35 && /개요/.test(s) && !/목표모델\s*수립\s*개요/.test(s));
+                if (overviewLine) {
+                    title = overviewLine.replace(/^0?\d+\.\d+\.?\s*/, '').trim() || '개요';
+                } else {
+                    title = '개요';
+                }
+            }
+            if (title) {
+                sec.subsections.set(cn, { num: cn, title, pages: gapPages });
+            }
         }
     });
 
@@ -2971,7 +3065,7 @@ export async function buildDeliverableTocIndex(batchResults = []) {
     });
 
     return parsed.map(({ res, content }) => {
-        const { numericToc, romanToc } = extractTocEntries(content.pageMap);
+        const { numericToc, romanToc, subToc } = extractTocEntries(content.pageMap);
         const headerChapter = majorityChapter(content.slideChapterMap);
         const chapter = detectChapterFromPageLabels(content.pageLabelMap)
             ?? headerChapter?.num
@@ -2981,7 +3075,7 @@ export async function buildDeliverableTocIndex(batchResults = []) {
         const chapterTitle = (headerChapter && headerChapter.num === chapter ? headerChapter.title : null) || knownTitles.get(chapter) || '';
 
         // 절 제목 보완: 상단 경로 > 번호 목차 > 번호 없는 목차 슬라이드
-        const sections = buildSectionIndex(content.pageMap, content.pageLabelMap, new Map(numericToc.map(t => [t.num, t.title])));
+        const sections = buildSectionIndex(content.pageMap, content.pageLabelMap, new Map(numericToc.map(t => [t.num, t.title])), subToc);
         const tocFallback = numericToc.length > 0 ? numericToc : extractUnnumberedTocTitles(content.pageMap, chapterTitle);
         tocFallback.forEach(t => {
             const sec = sections.find(s => s.num === t.num);
