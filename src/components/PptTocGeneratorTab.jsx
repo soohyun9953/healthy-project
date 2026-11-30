@@ -70,6 +70,8 @@ export default function PptTocGeneratorTab({ setErrorMsg, setSuccessMsg }) {
     const [sampleFile, setSampleFile] = useState(null);
     const [sampleInfo, setSampleInfo] = useState(null);
     const [sel, setSel] = useState({ overviewIndex: null, detailIndex: null, chapterIndex: null });
+    // 3가지 목차(전체 목차 · 상세 목차 · 장별 목차) 개별 생성 선택
+    const [includeTypes, setIncludeTypes] = useState({ overview: true, detail: true, chapter: true });
     const [isAnalyzingSample, setIsAnalyzingSample] = useState(false);
     const [options, setOptions] = useState({ showPage: true, overviewTitle: '목차' });
     const [isBuilding, setIsBuilding] = useState(false);
@@ -123,6 +125,11 @@ export default function PptTocGeneratorTab({ setErrorMsg, setSuccessMsg }) {
             const info = await analyzeTocSample(file);
             setSampleInfo(info);
             setSel({ ...info.defaults });
+            setIncludeTypes({
+                overview: info.defaults.overviewIndex != null,
+                detail: info.defaults.detailIndex != null,
+                chapter: info.defaults.chapterIndex != null
+            });
             if (!quiet && info.defaults.overviewIndex == null && info.defaults.chapterIndex == null && info.defaults.detailIndex == null) {
                 setErrorMsg?.('샘플에서 목차 항목 칸(같은 모양으로 반복되는 제목 칸·목차 표·장 카드)을 찾지 못했습니다. 목차 슬라이드에 {{제목}} 표시를 넣어 다시 올려 주세요.');
             }
@@ -196,12 +203,15 @@ export default function PptTocGeneratorTab({ setErrorMsg, setSuccessMsg }) {
                 setSuccessMsg?.(`올린 디자인을 그대로 두고 ${r.updatedSlides.length}개 슬라이드의 목차를 점검했습니다. 바뀐 곳 ${r.changes.length}건${r.addedSlides ? ` · 상세 목차 슬라이드 ${r.addedSlides}장 추가` : ''} (아래 점검 결과 참고).`);
                 return;
             }
-            const { blob, warnings: w, slideCount, counts } = await buildTocPptx({ sampleFile, chapters, options: { ...options, ...sel } });
+            const { blob, warnings: w, slideCount, counts } = await buildTocPptx({ sampleFile, chapters, options: { ...options, ...effectiveSel } });
             const d = new Date();
             const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
             saveAs(blob, `목차_${stamp}.pptx`);
             setWarnings(w);
-            setSuccessMsg?.(`목차 슬라이드 ${slideCount}장을 만들었습니다 (앞부분 목차 ${counts.front}장 · 장별 목차 ${counts.chapter}장). PowerPoint 구역으로 나뉘어 있어 장 앞에 옮겨 넣기 쉽습니다.`);
+            const parts = [];
+            if (counts.front > 0) parts.push(`앞부분 목차 ${counts.front}장`);
+            if (counts.chapter > 0) parts.push(`장별 목차 ${counts.chapter}장`);
+            setSuccessMsg?.(`목차 슬라이드 ${slideCount}장을 만들었습니다 (${parts.join(' · ')}). PowerPoint 구역으로 나뉘어 있어 장 앞에 옮겨 넣기 쉽습니다.`);
         } catch (err) {
             console.error(err);
             setErrorMsg?.(`목차 PPT 생성 중 오류가 발생했습니다: ${err.message}`);
@@ -238,9 +248,14 @@ export default function PptTocGeneratorTab({ setErrorMsg, setSuccessMsg }) {
     );
 
     const slideAt = (i) => (i == null ? null : sampleInfo?.slides.find(s => s.index === i) || null);
-    const overviewSlide = slideAt(sel.overviewIndex);
-    const detailSlide = slideAt(sel.detailIndex);
-    const chapterSlide = slideAt(sel.chapterIndex);
+    const effectiveSel = {
+        overviewIndex: includeTypes.overview ? sel.overviewIndex : null,
+        detailIndex: includeTypes.detail ? sel.detailIndex : null,
+        chapterIndex: includeTypes.chapter ? sel.chapterIndex : null
+    };
+    const overviewSlide = slideAt(effectiveSel.overviewIndex);
+    const detailSlide = slideAt(effectiveSel.detailIndex);
+    const chapterSlide = slideAt(effectiveSel.chapterIndex);
     const depth = depthInfo(chapterSlide || detailSlide || overviewSlide);
     const detailDepth = depthInfo(detailSlide);
     const usesSubsections = !!(depthInfo(chapterSlide)?.usesSubsections || detailDepth?.usesSubsections || (detailSlide?.kind === 'table' && detailSlide.levels >= 3));
@@ -250,20 +265,43 @@ export default function PptTocGeneratorTab({ setErrorMsg, setSuccessMsg }) {
     const includedSections = chapters.filter(c => c.include).reduce((n, c) => n + c.sections.filter(s => s.include).length, 0);
     const includedSubs = chapters.filter(c => c.include).reduce((n, c) => n + c.sections.filter(s => s.include).reduce((m, s) => m + (s.subsections || []).filter(x => x.include).length, 0), 0);
     const canBuild = chapters.length > 0 && sampleFile && !isBuilding
-        && (keepMode || sel.overviewIndex != null || sel.detailIndex != null || sel.chapterIndex != null);
-    const slideSelect = (key, label, testId, allow) => (
-        <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-            {label}
-            <select data-testid={testId} value={sel[key] ?? ''} onChange={(e) => setSel(v => ({ ...v, [key]: e.target.value === '' ? null : Number(e.target.value) }))} style={{ ...input, height: '36px' }}>
-                <option value="">만들지 않음</option>
-                {sampleInfo.slides.map(sl => (
-                    <option key={sl.index} value={sl.index} disabled={!sl.kind || !allow.includes(sl.kind) || sl.rowCount < 1}>
-                        {`${sl.index + 1}번 · ${KIND_LABEL[sl.kind] || '인식 안 됨'}${sl.kind ? ` · 항목 ${sl.rowCount}` : ''} · ${sl.preview || '(텍스트 없음)'}`}
-                    </option>
-                ))}
-            </select>
-        </label>
-    );
+        && (keepMode || effectiveSel.overviewIndex != null || effectiveSel.detailIndex != null || effectiveSel.chapterIndex != null);
+
+    const toggleTocType = (typeKey, selKey, allow) => (checked) => {
+        setIncludeTypes(prev => ({ ...prev, [typeKey]: checked }));
+        if (checked && sel[selKey] == null && sampleInfo) {
+            const fallback = sampleInfo.defaults?.[selKey]
+                ?? sampleInfo.slides.find(sl => sl.kind && allow.includes(sl.kind) && sl.rowCount >= 1)?.index
+                ?? null;
+            if (fallback != null) setSel(v => ({ ...v, [selKey]: fallback }));
+        }
+    };
+
+    const slideSelect = (key, typeKey, label, testId, allow) => {
+        const enabled = includeTypes[typeKey];
+        return (
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12.5px', color: 'var(--text-secondary)', opacity: enabled ? 1 : 0.55 }}>
+                {label}
+                <select
+                    data-testid={testId}
+                    value={enabled ? (sel[key] ?? '') : ''}
+                    onChange={(e) => {
+                        const val = e.target.value === '' ? null : Number(e.target.value);
+                        setSel(v => ({ ...v, [key]: val }));
+                        setIncludeTypes(prev => ({ ...prev, [typeKey]: val != null }));
+                    }}
+                    style={{ ...input, height: '36px' }}
+                >
+                    <option value="">만들지 않음</option>
+                    {sampleInfo.slides.map(sl => (
+                        <option key={sl.index} value={sl.index} disabled={!sl.kind || !allow.includes(sl.kind) || sl.rowCount < 1}>
+                            {`${sl.index + 1}번 · ${KIND_LABEL[sl.kind] || '인식 안 됨'}${sl.kind ? ` · 항목 ${sl.rowCount}` : ''} · ${sl.preview || '(텍스트 없음)'}`}
+                        </option>
+                    ))}
+                </select>
+            </label>
+        );
+    };
 
     return (
         <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -352,10 +390,10 @@ export default function PptTocGeneratorTab({ setErrorMsg, setSuccessMsg }) {
                             {!keepMode && (<>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                 <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-primary)' }}>표지 앞부분에 넣을 목차</span>
-                                {slideSelect('overviewIndex', '전체 목차 (장 › 절)', 'toc-sel-overview', ['cards', 'list', 'table'])}
-                                {slideSelect('detailIndex', '상세 목차 (장 › 절 › 항, 장 순서대로 이어서)', 'toc-sel-detail', ['table', 'list'])}
+                                {slideSelect('overviewIndex', 'overview', '전체 목차 (장 › 절)', 'toc-sel-overview', ['cards', 'list', 'table'])}
+                                {slideSelect('detailIndex', 'detail', '상세 목차 (장 › 절 › 항, 장 순서대로 이어서)', 'toc-sel-detail', ['table', 'list'])}
                                 <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '4px' }}>장마다 넣을 목차 (장별 세부목차)</span>
-                                {slideSelect('chapterIndex', '장별 목차 (장 표지 다음에 넣는 절 › 항 세부목차, 표형 테이블 권장)', 'toc-sel-chapter', ['table', 'list'])}
+                                {slideSelect('chapterIndex', 'chapter', '장별 목차 (장 표지 다음에 넣는 절 › 항 세부목차, 표형 테이블 권장)', 'toc-sel-chapter', ['table', 'list'])}
                             </div>
                             {chapterSlide && (
                                 <div data-testid="toc-sample-detect" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -385,10 +423,72 @@ export default function PptTocGeneratorTab({ setErrorMsg, setSuccessMsg }) {
                             <li>칸이 남으면 비우고, 모자라면 경고로 알림</li>
                         </ul>
                     ) : (
-                    <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12.5px', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                        <li>앞부분 목차: {[overviewSlide && `전체 목차(${KIND_LABEL[overviewSlide.kind]})`, detailSlide && `상세 목차(${KIND_LABEL[detailSlide.kind]})`].filter(Boolean).join(' + ') || '만들지 않음'}</li>
-                        <li>장별 목차: {chapterSlide ? `장마다 ${KIND_LABEL[chapterSlide.kind]} 1장 이상` : '만들지 않음'}</li>
-                    </ul>
+                    <div data-testid="toc-type-selector" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--panel-border)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                            <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-primary)' }}>생성할 목차 선택 (3종류)</span>
+                            {sampleInfo && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const allOn = includeTypes.overview && includeTypes.detail && includeTypes.chapter;
+                                        if (allOn) {
+                                            setIncludeTypes({ overview: false, detail: false, chapter: false });
+                                        } else {
+                                            const ov = sel.overviewIndex ?? sampleInfo.defaults?.overviewIndex ?? sampleInfo.slides.find(sl => sl.kind && ['cards', 'list', 'table'].includes(sl.kind) && sl.rowCount >= 1)?.index ?? null;
+                                            const dt = sel.detailIndex ?? sampleInfo.defaults?.detailIndex ?? sampleInfo.slides.find(sl => sl.kind && ['table', 'list'].includes(sl.kind) && sl.rowCount >= 1)?.index ?? null;
+                                            const ch = sel.chapterIndex ?? sampleInfo.defaults?.chapterIndex ?? sampleInfo.slides.find(sl => sl.kind && ['table', 'list'].includes(sl.kind) && sl.rowCount >= 1)?.index ?? null;
+                                            setSel({ overviewIndex: ov, detailIndex: dt, chapterIndex: ch });
+                                            setIncludeTypes({ overview: ov != null, detail: dt != null, chapter: ch != null });
+                                        }
+                                    }}
+                                    style={{ background: 'transparent', border: '1px solid var(--panel-border)', borderRadius: '6px', color: 'var(--text-secondary)', fontSize: '11.5px', padding: '2px 8px', cursor: 'pointer', fontFamily: 'inherit' }}
+                                >
+                                    {(includeTypes.overview && includeTypes.detail && includeTypes.chapter) ? '전체 해제' : '전체 선택'}
+                                </button>
+                            )}
+                        </div>
+                        {[
+                            { typeKey: 'overview', selKey: 'overviewIndex', allow: ['cards', 'list', 'table'], title: '① 전체 목차 (장 › 절)', desc: '표지 앞부분 전체 장 요약 카드표' },
+                            { typeKey: 'detail', selKey: 'detailIndex', allow: ['table', 'list'], title: '② 상세 목차 (장 › 절 › 항)', desc: '앞부분 전체 장 연속 상세표' },
+                            { typeKey: 'chapter', selKey: 'chapterIndex', allow: ['table', 'list'], title: '③ 장별 목차 (장별 세부목차)', desc: '각 장 앞에 넣는 단일 장 세부표' }
+                        ].map(({ typeKey, selKey, allow, title, desc }) => {
+                            const hasCandidate = !!sampleInfo?.slides.some(sl => sl.kind && allow.includes(sl.kind) && sl.rowCount >= 1);
+                            const checked = includeTypes[typeKey] && sel[selKey] != null;
+                            const chosen = slideAt(sel[selKey]);
+                            return (
+                                <label key={typeKey} style={{
+                                    display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: hasCandidate ? 'pointer' : 'not-allowed',
+                                    padding: '7px 10px', borderRadius: '7px',
+                                    border: `1px solid ${checked ? 'rgba(249,115,22,0.55)' : 'var(--panel-border)'}`,
+                                    background: checked ? 'rgba(249,115,22,0.10)' : 'transparent',
+                                    opacity: hasCandidate ? 1 : 0.45
+                                }}>
+                                    <input
+                                        type="checkbox"
+                                        data-testid={`toc-check-${typeKey}`}
+                                        checked={checked}
+                                        disabled={!hasCandidate}
+                                        onChange={(e) => toggleTocType(typeKey, selKey, allow)(e.target.checked)}
+                                        style={{ width: 16, height: 16, marginTop: 2, accentColor: '#f97316', cursor: hasCandidate ? 'pointer' : 'not-allowed' }}
+                                    />
+                                    <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 }}>
+                                        <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                            {title}
+                                            {checked && chosen && (
+                                                <span style={{ marginLeft: '6px', fontSize: '11.5px', fontWeight: 600, color: '#fb923c' }}>
+                                                    ({KIND_LABEL[chosen.kind]})
+                                                </span>
+                                            )}
+                                        </span>
+                                        <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>{desc}</span>
+                                    </span>
+                                </label>
+                            );
+                        })}
+                        {!overviewSlide && !detailSlide && !chapterSlide && (
+                            <span style={{ fontSize: '12px', color: '#fbbf24' }}>생성할 목차를 하나 이상 선택해 주세요.</span>
+                        )}
+                    </div>
                     )}
                     {!keepMode && overviewSlide?.kind === 'list' && (
                         <label style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '12.5px', color: 'var(--text-secondary)' }}>
