@@ -2742,30 +2742,28 @@ const SUBSECTION_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})(?!\.\d)\.?(?:\s+|(?=[
 const THIRD_LEVEL_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})\.(\d{1,2})\.?\s+(\S[^\n]{1,58})$/;
 const stripSlidePartSuffix = (t) => String(t || '').replace(/\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/, '').trim();
 
-export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = new Map(), subTocTitles = new Map(), firstSlideNum = 1) {
+export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = new Map(), subTocTitles = new Map(), firstSlideNum = 1, slideMetaMap = {}) {
     const slideNums = Object.keys(pageMap).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
     const secCount = new Map();
     const subCount = new Map();
     const keySlidesAll = new Map(); // 'num|title' → 나온 모든 슬라이드 번호들
     const thirdLevelSlides = new Map(); // 'pn.cn' → [{ slide, title }]
+    const hasThirdLevelSlide = new Set(); // 3단 제목(예: 8.1.1 ...)이 있는 본문 슬라이드
     const isTocText = (p) => /^\s*(목\s*차|CONTENTS|INDEX)\s*$/i.test(p.trim());
     const explicitTocSlides = new Set();
 
-    const perSlide = slideNums.map(n => {
+    const extractHeadingsFromList = (list) => {
         const secs = new Set();
         const subs = new Set();
-        const rawList = pageMap[n] || [];
-        if (rawList.some(isTocText)) explicitTocSlides.add(n);
-        rawList.forEach((raw, idx) => {
-            const p = raw.trim();
-            let m3 = p.match(THIRD_LEVEL_HEADING_REGEX);
+        const thirds = [];
+        list.forEach((raw, idx) => {
+            const p = String(raw || '').trim();
+            if (!p) return;
+            const m3 = p.match(THIRD_LEVEL_HEADING_REGEX);
             if (m3) {
                 const subCode = `${parseInt(m3[1], 10)}.${parseInt(m3[2], 10)}`;
                 const t3 = stripSlidePartSuffix(m3[4]);
-                if (t3) {
-                    if (!thirdLevelSlides.has(subCode)) thirdLevelSlides.set(subCode, []);
-                    thirdLevelSlides.get(subCode).push({ slide: n, title: t3 });
-                }
+                if (t3) thirds.push({ subCode, title: t3 });
                 return;
             }
             let m = p.match(SUBSECTION_HEADING_REGEX);
@@ -2776,7 +2774,7 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
             }
             // 번호("2.1")와 제목("개요")이 인접 문단/도형으로 분리된 경우 지원
             if (/^0?[1-9]\d?\.\d{1,2}\.?$/.test(p)) {
-                const next = stripSlidePartSuffix(rawList[idx + 1] || '');
+                const next = stripSlidePartSuffix(list[idx + 1] || '');
                 if (next && next.length >= 2 && next.length <= 45 && /^[가-힣A-Za-z(]/.test(next) && !isTocText(next)) {
                     const [pn, cn] = p.replace(/\.$/, '').split('.').map(x => parseInt(x, 10));
                     subs.add(`${pn}.${cn}|${next}`);
@@ -2789,6 +2787,44 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
                 if (title) secs.add(`${parseInt(m[1], 10)}|${title}`);
             }
         });
+        return { secs, subs, thirds };
+    };
+
+    const perSlide = slideNums.map(n => {
+        const rawList = pageMap[n] || [];
+        if (rawList.some(isTocText)) explicitTocSlides.add(n);
+
+        // 표준 PPT 양식에서는 상단 개체 틀(headings → title)에 절·항 헤더가 위치하므로
+        // 개체 틀에서 절·항이 인식되면 본문 일반 도형(개선과제 목록·번호표 등)의 노이즈를 배제한다.
+        const meta = slideMetaMap[n] || null;
+        const headRes = meta?.headings?.length ? extractHeadingsFromList(meta.headings) : null;
+        const titleRes = meta?.title ? extractHeadingsFromList([meta.title]) : null;
+        const bodyRes = extractHeadingsFromList(rawList);
+
+        const secs = (headRes && headRes.secs.size > 0)
+            ? headRes.secs
+            : ((titleRes && titleRes.secs.size > 0) ? titleRes.secs : bodyRes.secs);
+        const subs = (headRes && headRes.subs.size > 0)
+            ? headRes.subs
+            : ((titleRes && titleRes.subs.size > 0) ? titleRes.subs : bodyRes.subs);
+
+        const thirds = [
+            ...(headRes?.thirds || []),
+            ...(titleRes?.thirds || []),
+            ...bodyRes.thirds
+        ];
+        if (thirds.length > 0) {
+            hasThirdLevelSlide.add(n);
+            const seenThird = new Set();
+            thirds.forEach(({ subCode, title }) => {
+                const tk = `${subCode}|${title}`;
+                if (seenThird.has(tk)) return;
+                seenThird.add(tk);
+                if (!thirdLevelSlides.has(subCode)) thirdLevelSlides.set(subCode, []);
+                thirdLevelSlides.get(subCode).push({ slide: n, title });
+            });
+        }
+
         const at = (k) => { if (!keySlidesAll.has(k)) keySlidesAll.set(k, []); keySlidesAll.get(k).push(n); };
         secs.forEach(k => { secCount.set(k, (secCount.get(k) || 0) + 1); at(k); });
         subs.forEach(k => { subCount.set(k, (subCount.get(k) || 0) + 1); at(k); });
@@ -2809,10 +2845,11 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
     };
     const secBest = bestTitle(secCount);
 
-    // 실제 목차 슬라이드 판별 (명시적 목차 마커 또는 검증된 절 3개 이상 나열)
+    // 실제 목차 슬라이드 판별 (명시적 목차 마커 또는 검증된 절 3개 이상 나열, 단 3단 제목이 있는 본문 슬라이드는 제외)
     const verifiedSecKeys = new Set(Array.from(secBest.values()).map(v => v.key));
     const tocSlidesSet = new Set(explicitTocSlides);
     perSlide.forEach(({ n, secs }) => {
+        if (hasThirdLevelSlide.has(n)) return;
         const vSecs = Array.from(secs).filter(k => verifiedSecKeys.has(k)).length;
         if (vSecs >= 3) tocSlidesSet.add(n);
     });
@@ -3231,7 +3268,7 @@ export async function buildDeliverableTocIndex(batchResults = []) {
         const chapterTitle = (headerChapter && headerChapter.num === chapter ? headerChapter.title : null) || knownTitles.get(chapter) || '';
 
         // 절 제목 보완: 상단 경로 > 번호 목차 > 번호 없는 목차 슬라이드
-        const sections = buildSectionIndex(content.pageMap, content.pageLabelMap, new Map(numericToc.map(t => [t.num, t.title])), subToc, content.firstSlideNum ?? 1);
+        const sections = buildSectionIndex(content.pageMap, content.pageLabelMap, new Map(numericToc.map(t => [t.num, t.title])), subToc, content.firstSlideNum ?? 1, content.slideMetaMap);
         const tocFallback = numericToc.length > 0 ? numericToc : extractUnnumberedTocTitles(content.pageMap, chapterTitle);
         tocFallback.forEach(t => {
             const sec = sections.find(s => s.num === t.num);
