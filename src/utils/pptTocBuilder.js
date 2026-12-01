@@ -1695,7 +1695,19 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
         const doc = parseXml(templateXml);
         const det = detectTables(doc, layoutXfrms, slideSize);
         const tplRows = {};
-        Object.keys(det.templates).forEach(k => { tplRows[k] = det.templates[k].cloneNode(true); });
+        Object.keys(det.templates).forEach(k => {
+            const tr = det.templates[k].cloneNode(true);
+            // 복제 행의 a16:rowId 중복으로 인한 PowerPoint 열림 경고 방지
+            descendants(tr, 'rowId').forEach(r => {
+                const ext = r.parentNode;
+                const extLst = ext?.parentNode;
+                if (ext && ext.localName === 'ext' && extLst) {
+                    extLst.removeChild(ext);
+                    if (!elementChildren(extLst).length && extLst.parentNode) extLst.parentNode.removeChild(extLst);
+                }
+            });
+            tplRows[k] = tr;
+        });
         det.tbls.forEach((t, ti) => {
             t.trs.forEach(tr => t.tbl.removeChild(tr));
             const rows = tables[ti] || [];
@@ -1985,7 +1997,12 @@ export async function buildTocPptx({ sampleFile, chapters, options = {} }) {
         zip.file('docProps/app.xml', appXml);
     }
 
-    const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+    const blob = await zip.generateAsync({
+        type: 'blob',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 },
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    });
     const front = out.filter(o => o.section === FRONT).length;
     return { blob, warnings, slideCount: out.length, counts: { front, chapter: out.length - front } };
 }

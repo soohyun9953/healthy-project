@@ -12,7 +12,7 @@
  * 칸이 남으면 비우고(도형 행은 삭제), 모자라면 경고로 알린다. 칸 배치·크기·색은 바꾸지 않는다.
  */
 import JSZip from 'jszip';
-import { tocInternals as T } from './pptTocBuilder';
+import { tocInternals as T } from './pptTocBuilder.js';
 
 const {
     A_NS, CONT_SUFFIX, NUM_RE, COMPOUND_RE, COUNT_RE,
@@ -198,7 +198,7 @@ function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
     const L = det.levels;
     const items = [];
     const base = det.topIsChapter ? 1 : 0;
-    if (det.topIsChapter) items.push({ level: 0, isChapter: true, num: ch.num, roman: ch.roman, title: ch.title, page: ch.startLabel, code: ch.roman });
+    if (det.topIsChapter) items.push({ level: 0, isChapter: true, num: ch.num, roman: ch.roman, title: ch.title, page: '', code: ch.roman });
     ch.sections.forEach(s => {
         items.push({ level: base, num: s.num, parentNum: det.topIsChapter ? ch.num : null, title: s.title, page: s.startLabel, code: codeOf(ch, s) });
         if (base + 1 < L) s.subsections.forEach(x => items.push({ level: base + 1, num: x.num, parentNum: s.num, title: x.title, page: x.startLabel, code: codeOf(ch, s, x) }));
@@ -299,7 +299,8 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
     // 장별 항목 (장 → 절 → 항)
     const chItems = chapters.map((c, ci) => {
         const list = [];
-        const chItem = { kind: 'ch', ci, num: c.roman || String(c.num ?? ''), title: c.title, page: c.startLabel, code: c.roman };
+        // 장 행 우측 시작쪽은 기본형 목차와 동일하게 비워 둔다
+        const chItem = { kind: 'ch', ci, num: c.roman || String(c.num ?? ''), title: c.title, page: '', code: c.roman };
         if (templates.ch) list.push(chItem);
         c.sections.forEach(s => {
             const secItem = { kind: 'sec', ci, num: String(s.num), title: s.title, page: s.startLabel, ch: chItem, code: codeOf(c, s) };
@@ -374,6 +375,15 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
                     const k0 = kindOfRow(tr, e.det, 1);
                     if (k0 !== want && templates[want]) {
                         const fresh = templates[want].cloneNode(true);
+                        // 행 복제 시 a16:rowId 중복으로 PowerPoint 열림 오류가 나지 않도록 rowId 확장 노드 제거
+                        descendants(fresh, 'rowId').forEach(r => {
+                            const ext = r.parentNode;
+                            const extLst = ext?.parentNode;
+                            if (ext && ext.localName === 'ext' && extLst) {
+                                extLst.removeChild(ext);
+                                if (!elementChildren(extLst).length && extLst.parentNode) extLst.parentNode.removeChild(extLst);
+                            }
+                        });
                         const imported = tr.ownerDocument.importNode ? tr.ownerDocument.importNode(fresh, true) : fresh;
                         tr.parentNode.insertBefore(imported, tr);
                         tr.parentNode.removeChild(tr);
@@ -710,7 +720,12 @@ export async function updateTocDeck({ file, chapters, options = {} }) {
     const dateText = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
     touched.forEach((doc, path) => zip.file(path, finalizeSlide(serializeXml(doc), { footer: footerFix.get(path) ?? null, dateText })));
     for (const x of extraSlides) await insertSlidesAfter(zip, x.basePath, x.xmls.map((xml, k) => finalizeSlide(xml, { footer: x.footers?.[k] ?? null, dateText })));
-    const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+    const blob = await zip.generateAsync({
+        type: 'blob',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 },
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    });
     const updatedSlides = slides.map((p, i) => (touched.has(p) ? i + 1 : null)).filter(Boolean);
     const addedSlides = extraSlides.reduce((n, x) => n + x.xmls.length, 0);
     return { blob, changes, warnings, updatedSlides, addedSlides };
