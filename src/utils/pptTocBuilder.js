@@ -89,21 +89,25 @@ export async function extractTocFromDeliverables(files, buildDeliverableTocIndex
     const index = await buildDeliverableTocIndex(files.map(f => ({ file: f, fileName: f.name })));
     const chapters = index.map((doc, i) => {
         const labels = doc.content?.pageLabelMap || {};
+        const firstSlideNum = doc.content?.firstSlideNum ?? 1;
+        const labelOf = (pos) => labels[pos] || String(firstSlideNum + pos - 1);
         const firstPos = Object.keys(doc.content?.pageMap || {}).map(Number).sort((a, b) => a - b)[0];
+        const firstLabeledPos = Object.keys(labels).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b)[0];
+        const chapterFirstPos = firstLabeledPos ?? firstPos;
         const chapterNum = doc.chapter || null;
         const sections = (doc.sections || [])
             .filter(s => s.title)
             .map(s => ({
                 num: s.num,
                 title: s.title,
-                startLabel: s.labels?.[0] || (s.pages?.[0] != null ? String(s.pages[0]) : ''),
-                pageRange: s.pages?.length ? formatPageLabelRanges(s.labels, s.pages) : '',
+                startLabel: s.labels?.[0] || (s.pages?.[0] != null ? labelOf(s.pages[0]) : ''),
+                pageRange: s.pages?.length ? formatPageLabelRanges(s.labels, s.pages.map(p => firstSlideNum + p - 1)) : '',
                 include: true,
                 // 항 (1.1, 1.2 …) - 샘플 목차가 그 깊이까지 있을 때 사용
                 subsections: (s.subsections || []).filter(sub => sub.title).map(sub => ({
                     num: sub.num,
                     title: sub.title,
-                    startLabel: sub.labels?.[0] || (sub.pages?.[0] != null ? String(sub.pages[0]) : ''),
+                    startLabel: sub.labels?.[0] || (sub.pages?.[0] != null ? labelOf(sub.pages[0]) : ''),
                     include: true
                 }))
             }));
@@ -142,7 +146,7 @@ export async function extractTocFromDeliverables(files, buildDeliverableTocIndex
                 ?? wide.find(n => (pageMap[n] || []).some(q => normTitle(q).includes(want)))
                 ?? wide.find(n => (pageMap[n] || []).some(q => headRe.test(String(q))))
                 ?? (nextPage != null ? range[0] : undefined);
-            sections.push({ num: t.num, title: t.title, startLabel: hit != null ? (labels[hit] || String(hit)) : '', pageRange: '', include: true, subsections: [] });
+            sections.push({ num: t.num, title: t.title, startLabel: hit != null ? labelOf(hit) : '', pageRange: '', include: true, subsections: [] });
         });
         sections.sort((a, b) => a.num - b.num);
         return {
@@ -151,7 +155,7 @@ export async function extractTocFromDeliverables(files, buildDeliverableTocIndex
             roman: chapterNum ? NUM_TO_ROMAN[chapterNum] : '',
             title: doc.chapterTitle || doc.fileName.replace(/\.pptx$/i, ''),
             fileName: doc.fileName,
-            startLabel: firstPos != null ? (labels[firstPos] || String(firstPos)) : '',
+            startLabel: chapterFirstPos != null ? labelOf(chapterFirstPos) : '',
             include: true,
             sections
         };

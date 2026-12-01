@@ -2651,7 +2651,9 @@ function parseTocRefs(note = '') {
 function detectChapterFromPageLabels(pageLabelMap = {}) {
     const counts = new Map();
     Object.values(pageLabelMap).forEach(label => {
-        const prefix = String(label).split('-')[0];
+        const s = String(label);
+        if (!s.includes('-')) return;
+        const prefix = s.split('-')[0];
         const value = ROMAN_NUMERAL_VALUES[prefix] || (/^\d{1,2}$/.test(prefix) ? parseInt(prefix, 10) : null);
         if (value) counts.set(value, (counts.get(value) || 0) + 1);
     });
@@ -2740,7 +2742,7 @@ const SUBSECTION_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})(?!\.\d)\.?(?:\s+|(?=[
 const THIRD_LEVEL_HEADING_REGEX = /^0?([1-9]\d?)\.(\d{1,2})\.(\d{1,2})\.?\s+(\S[^\n]{1,58})$/;
 const stripSlidePartSuffix = (t) => String(t || '').replace(/\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/, '').trim();
 
-export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = new Map(), subTocTitles = new Map()) {
+export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = new Map(), subTocTitles = new Map(), firstSlideNum = 1) {
     const slideNums = Object.keys(pageMap).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
     const secCount = new Map();
     const subCount = new Map();
@@ -3151,7 +3153,8 @@ export function buildSectionIndex(pageMap = {}, pageLabelMap = {}, tocTitles = n
         }
     });
 
-    const withLabels = node => ({ ...node, labels: node.pages.map(p => pageLabelMap[p] || String(p)) });
+    const toDisplayPage = (p) => pageLabelMap[p] || String(firstSlideNum + p - 1);
+    const withLabels = node => ({ ...node, labels: node.pages.map(toDisplayPage) });
     return Array.from(sections.values())
         .sort((a, b) => a.num - b.num)
         .map(sec => ({
@@ -3228,7 +3231,7 @@ export async function buildDeliverableTocIndex(batchResults = []) {
         const chapterTitle = (headerChapter && headerChapter.num === chapter ? headerChapter.title : null) || knownTitles.get(chapter) || '';
 
         // 절 제목 보완: 상단 경로 > 번호 목차 > 번호 없는 목차 슬라이드
-        const sections = buildSectionIndex(content.pageMap, content.pageLabelMap, new Map(numericToc.map(t => [t.num, t.title])), subToc);
+        const sections = buildSectionIndex(content.pageMap, content.pageLabelMap, new Map(numericToc.map(t => [t.num, t.title])), subToc, content.firstSlideNum ?? 1);
         const tocFallback = numericToc.length > 0 ? numericToc : extractUnnumberedTocTitles(content.pageMap, chapterTitle);
         tocFallback.forEach(t => {
             const sec = sections.find(s => s.num === t.num);

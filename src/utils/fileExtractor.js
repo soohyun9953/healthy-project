@@ -30,12 +30,15 @@ export const ALL_ACCEPT = '.txt,.md,.markdown,.csv,.json,.html,.xml,.pdf,.xlsx,.
 const CHAPTER_PAGE_LABEL_REGEX = /^([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]{1,3}|[0-9]{1,2})\s*[-–—]\s*(\d{1,4})$/;
 
 function extractChapterPageLabel(paragraphs) {
+    const hits = [];
     for (const p of paragraphs) {
         if (p.length <= 10 && CHAPTER_PAGE_LABEL_REGEX.test(p)) {
-            return p.replace(/\s+/g, '').replace(/[–—]/g, '-');
+            const norm = p.replace(/\s+/g, '').replace(/[–—]/g, '-');
+            if (!hits.includes(norm)) hits.push(norm);
         }
     }
-    return null;
+    // 목차 표 등에 여러 페이지 라벨이 나열된 슬라이드 오탐 방지: 고유 라벨이 정확히 1개일 때만 인정
+    return hits.length === 1 ? hits[0] : null;
 }
 
 /** 확장자 → 파일 타입 분류 */
@@ -217,7 +220,9 @@ async function readPresentationOrder(zip, slideFiles) {
         if (!zip.files['ppt/presentation.xml']) return { order: slideFiles, firstSlideNum: 1 };
         const doc = parsePptxXml(await zip.files['ppt/presentation.xml'].async('string'));
         const pres = doc.documentElement;
-        const firstSlideNum = parseInt(pres.getAttribute('firstSlideNum') || '1', 10) || 1;
+        const rawFirst = pres.getAttribute('firstSlideNum');
+        const parsedFirst = rawFirst !== null && rawFirst !== '' ? parseInt(rawFirst, 10) : 1;
+        const firstSlideNum = Number.isNaN(parsedFirst) ? 1 : parsedFirst;
         const rels = await readPartRels(zip, 'ppt/presentation.xml');
         const relMap = new Map(rels.map(r => [r.id, r.target]));
         const order = [];
@@ -326,7 +331,14 @@ function findChapterHeader(paragraphs) {
 
 function buildLabelFromTemplate(template, displayNum) {
     const raw = `${template.prefix}${displayNum}${template.suffix}`.replace(/\s+/g, '').replace(/[–—]/g, '-');
-    return CHAPTER_PAGE_LABEL_REGEX.test(raw) ? raw : null;
+    if (CHAPTER_PAGE_LABEL_REGEX.test(raw)) return raw;
+    // 장 접두어 없이 순수 숫자 슬라이드 번호만 표시하는 경우(예: "15", "- 15 -", "p.15", "15쪽")
+    const plainPrefix = (template.prefix || '').replace(/\s+/g, '');
+    const plainSuffix = (template.suffix || '').replace(/\s+/g, '');
+    if (/^([-–—·•/|]|p\.?)?$/i.test(plainPrefix) && /^([-–—·•/|]|쪽|p\.?)?$/i.test(plainSuffix)) {
+        return String(displayNum);
+    }
+    return null;
 }
 
 // ── PPTX 텍스트 추출 (DOMParser & 엔티티 디코딩 100% 전수 수집) ─────────────────
@@ -458,14 +470,15 @@ export async function extractTextFromPPTX(file) {
                     }
                     return null;
                 };
+                const slideShowMasterSp = slideDoc.documentElement.getAttribute('showMasterSp') !== '0';
                 label = pick(slideTemplates, true);
                 if (!label && layout) label = pick(layout.templates, false) || (slideHasSldNumPh ? pick(layout.templates.filter(t => t.ph?.type === 'sldNum'), true) : null);
-                if (!label && master && layout.showMasterSp) label = pick(master.templates, false);
+                if (!label && master && slideShowMasterSp && layout?.showMasterSp !== false) label = pick(master.templates, false);
                 if (!label && master && slideHasSldNumPh) label = pick(master.templates.filter(t => t.ph?.type === 'sldNum'), true);
 
                 chapter = findChapterHeader(slideParagraphs)
                     || (layout && layout.chapter)
-                    || (master && layout.showMasterSp ? master.chapter : null);
+                    || (master && slideShowMasterSp && layout?.showMasterSp !== false ? master.chapter : null);
             } catch (e) {
                 console.warn(`PPTX 슬라이드 ${slideNum} 페이지 라벨 분석 실패:`, e);
             }
@@ -495,7 +508,7 @@ export async function extractTextFromPPTX(file) {
     }
 
     // 하단 번호가 없는 일부 슬라이드(간지·부록 레이아웃 등): 파일 대부분이 "Ⅳ-슬라이드번호"로 일관되면 같은 장 번호로 보완
-    const labeledEntries = Object.entries(pageLabelMap);
+    const labeledEntries = Object.entries(pageLabelMap).filter(([, label]) => String(label).includes('-'));
     if (labeledEntries.length > 0 && labeledEntries.length < orderedSlides.length) {
         const prefixCounts = new Map();
         let consistent = 0;
@@ -507,7 +520,9 @@ export async function extractTextFromPPTX(file) {
         const [topPrefix, topCount] = Array.from(prefixCounts.entries()).sort((a, b) => b[1] - a[1])[0];
         if (prefixCounts.size === 1 && topCount >= 2 && consistent === labeledEntries.length) {
             for (let pos = 1; pos <= orderedSlides.length; pos++) {
-                if (!pageLabelMap[pos]) pageLabelMap[pos] = `${topPrefix}-${firstSlideNum + pos - 1}`;
+                const disp = firstSlideNum + pos - 1;
+                // firstSlideNum=0인 파일의 0번(표지)은 번호가 숨겨져 있으므로 1 이상 슬라이드만 보완
+                if (!pageLabelMap[pos] && disp >= 1) pageLabelMap[pos] = `${topPrefix}-${disp}`;
             }
         }
     }
@@ -520,7 +535,8 @@ export async function extractTextFromPPTX(file) {
         counts.forEach((cnt, roman) => {
             if (cnt >= Math.max(2, total * 0.5)) {
                 Object.entries(slideChapterMap).forEach(([n, c]) => {
-                    if (c.roman === roman) pageLabelMap[n] = `${roman}-${firstSlideNum + parseInt(n, 10) - 1}`;
+                    const disp = firstSlideNum + parseInt(n, 10) - 1;
+                    if (c.roman === roman && disp >= 1) pageLabelMap[n] = `${roman}-${disp}`;
                 });
             }
         });
@@ -529,6 +545,7 @@ export async function extractTextFromPPTX(file) {
     return {
         text: textBlocks.join('\n\n').trim(),
         pages: orderedSlides.length,
+        firstSlideNum,
         pageMap,
         pageLabelMap,
         slideChapterMap,
@@ -774,6 +791,7 @@ export async function extractStructuredFileContent(file) {
     return {
         text: res.text || '',
         pages: res.pages || Object.keys(pageMap).length || 1,
+        firstSlideNum: res.firstSlideNum ?? 1,
         pageMap,
         pageLabelMap: res.pageLabelMap || {},
         slideChapterMap: res.slideChapterMap || {},
