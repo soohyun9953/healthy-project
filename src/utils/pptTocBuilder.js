@@ -641,7 +641,7 @@ function classifySlide(doc, xf, slideSize) {
     let cards = null;
     let tables = null;
     let det = null;
-    try { cards = detectCards(doc, xf, slideSize); } catch { cards = null; }
+    try { cards = detectCards(doc, xf, slideSize) || detectCardTable(doc, xf); } catch { cards = null; }
     if (cards) {
         const rows = cards.cards.reduce((n, c) => n + c.rows.length, 0);
         return { kind: 'cards', rowCount: rows, columns: cards.cards.length, levels: 2, topIsChapter: true, mode: 'auto', hasNum: true, hasPage: cards.cards.some(c => c.rows.some(r => r.page)), hasChapterRoman: true, hasChapterTitle: cards.cards.some(c => c.title) };
@@ -701,8 +701,8 @@ export async function analyzeTocSample(file) {
     const overview = cards || lists.find(r => r.topIsChapter) || lists[0] || null;
     // 장별 세부목차: 테이블(표형)을 우선 사용 (단일 장 언급 슬라이드가 있으면 최우선, 없으면 다른 표 슬라이드, 없으면 첫 표 슬라이드, 그 다음 텍스트박스형 lists)
     const singleChapterTable = tables.find(r => r.preview && /(?:—|-)\s*[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ][.．]/.test(r.preview) && !/\//.test(r.preview));
-    // 장 표시 패널이 있는 표 슬라이드(장별 세부목차 디자인)를 가장 먼저
-    const panelTable = tables.find(r => r.panel);
+    // 장 표시 패널이 있는 표 슬라이드(장별 세부목차 디자인)를 가장 먼저 (2단 표 우선: 1장 같은 짧은 장은 1단만 채워짐)
+    const panelTable = tables.find(r => r.panel && r.columns >= 2) || tables.find(r => r.panel);
     const chapterTable = panelTable || singleChapterTable || tables.find(r => r !== table) || table || null;
     const chapter = chapterTable || lists.find(r => r !== overview) || (overview && overview.kind === 'list' ? overview : null);
     const defaults = {
@@ -1190,8 +1190,133 @@ const cellXml = ({ paras, fillColor = null, borders = {}, mar = {}, anchor = 't'
         + `${fillColor ? `<a:solidFill><a:srgbClr val="${fillColor}"/></a:solidFill>` : '<a:noFill/>'}</a:tcPr></a:tc>`;
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 3-2b) 카드형 전체 목차 표(14열 등 [번호, 제목]×N + 간격열 구조) 감지
+// ─────────────────────────────────────────────────────────────────────────────
+function detectCardTable(slideDoc, layoutXfrms) {
+    const spTree = descendants(slideDoc, 'spTree')[0];
+    if (!spTree) return null;
+    const leaves = collectLeaves(spTree, layoutXfrms);
+    const frame = leaves.find(l => l.el.localName === 'graphicFrame' && descendants(l.el, 'tbl').length);
+    if (!frame) return null;
+    const tbl = descendants(frame.el, 'tbl')[0];
+    const gridCols = descendants(tbl, 'gridCol').map(c => parseInt(c.getAttribute('w') || '0', 10));
+    const trs = elementChildren(tbl).filter(n => n.localName === 'tr');
+    if (gridCols.length < 5 || trs.length < 2) return null;
+
+    // 0행에서 gridSpan>=2 이면서 로마자가 들어있는 장 머리 셀 탐색
+    const headTcs = elementChildren(trs[0]).filter(n => n.localName === 'tc');
+    const cardCols = [];
+    let colCursor = 0;
+    headTcs.forEach(tc => {
+        if (tc.getAttribute('hMerge') === '1') { colCursor++; return; }
+        const span = parseInt(tc.getAttribute('gridSpan') || '1', 10);
+        const paras = elementChildren(descendants(tc, 'txBody')[0] || tc).filter(n => n.localName === 'p');
+        const pTexts = paras.map(p => descendants(p, 't').map(t => t.textContent).join('').trim()).filter(Boolean);
+        const hasRoman = pTexts.some(t => BIG_ROMAN_RE.test(t));
+        if (span >= 2 && hasRoman) {
+            cardCols.push({ colStart: colCursor, span, tc, paras, pTexts });
+        }
+        colCursor += 1;
+    });
+    if (cardCols.length < 2) return null;
+
+    const c0 = cardCols[0];
+    const tcPrOf = (tc) => elementChildren(tc).find(n => n.localName === 'tcPr');
+    const tcFillOf = (tc) => {
+        const tcPr = tcPrOf(tc);
+        const sf = tcPr && elementChildren(tcPr).find(n => n.localName === 'solidFill');
+        const clr = sf && descendants(sf, 'srgbClr')[0];
+        return clr ? clr.getAttribute('val') : null;
+    };
+    const tcLineOf = (tc, tag) => {
+        const tcPr = tcPrOf(tc);
+        const ln = tcPr && elementChildren(tcPr).find(n => n.localName === tag);
+        if (!ln || firstChild(ln, 'noFill')) return null;
+        const clr = descendants(ln, 'srgbClr')[0];
+        if (!clr) return null;
+        return { color: clr.getAttribute('val'), w: parseInt(ln.getAttribute('w') || '9525', 10), dash: descendants(ln, 'prstDash')[0]?.getAttribute('val') || 'solid' };
+    };
+    const pRPrXml = (p) => {
+        const r = p && descendants(p, 'rPr')[0];
+        return r ? new XMLSerializer().serializeToString(r).replace(/\sxmlns(:\w+)?="[^"]*"/g, '') : '<a:rPr/>';
+    };
+
+    const wordP = c0.paras.find(p => /CHAPTER/i.test(descendants(p, 't').map(t => t.textContent).join(''))) || null;
+    const romanP = c0.paras.find(p => BIG_ROMAN_RE.test(descendants(p, 't').map(t => t.textContent).join('').trim())) || null;
+    const titleP = c0.paras.find(p => p !== wordP && p !== romanP && descendants(p, 't').map(t => t.textContent).join('').trim()) || null;
+
+    const row1Tcs = elementChildren(trs[1]).filter(n => n.localName === 'tc');
+    const numTc = row1Tcs[c0.colStart];
+    const titleTc = row1Tcs[c0.colStart + 1];
+    const numP = numTc && elementChildren(descendants(numTc, 'txBody')[0] || numTc).filter(n => n.localName === 'p')[0];
+    const titlePs = titleTc ? elementChildren(descendants(titleTc, 'txBody')[0] || titleTc).filter(n => n.localName === 'p') : [];
+    const pageP = titlePs.find(p => PAGE_RE.test(descendants(p, 't').map(t => t.textContent).join('').trim())) || titlePs[1] || null;
+    const rowTitleP = titlePs.find(p => p !== pageP) || titlePs[0] || null;
+
+    const numRPr = pRPrXml(numP);
+    const numClrMatch = numRPr.match(/<a:srgbClr\s+val="([0-9A-Fa-f]{6})"/);
+    const numColor = numClrMatch ? numClrMatch[1] : '0072BA';
+
+    const rowHeights = trs.map(tr => parseInt(tr.getAttribute('h') || '0', 10));
+    const headH = rowHeights[0] || 987552;
+    const bodyRowHeights = rowHeights.slice(1);
+    const totalBodyH = bodyRowHeights.reduce((a, b) => a + b, 0) || Math.max(1, frame.box.h - headH);
+    const nonEmptyBodyH = bodyRowHeights.slice(0, Math.max(1, bodyRowHeights.length - 1)).filter(h => h > 100000);
+    const pitch = median(nonEmptyBodyH) || 328833;
+
+    const spacerColIdx = c0.colStart + c0.span;
+    const gap = (cardCols.length >= 2 && cardCols[1].colStart > spacerColIdx)
+        ? (gridCols[spacerColIdx] || 0.1 * IN)
+        : 0.1 * IN;
+    const numW = gridCols[c0.colStart] || Math.round(0.32 * IN);
+
+    const cards = cardCols.map(cc => {
+        const rows = [];
+        for (let r = 1; r < trs.length; r++) {
+            const tcs = elementChildren(trs[r]).filter(n => n.localName === 'tc');
+            const nTxt = tcs[cc.colStart] ? leafText(tcs[cc.colStart]).trim() : '';
+            const tTxt = tcs[cc.colStart + 1] ? leafText(tcs[cc.colStart + 1]).trim() : '';
+            if (nTxt || tTxt) rows.push({ num: nTxt, title: tTxt, page: PAGE_RE.test(tTxt.split('\n').pop() || '') });
+        }
+        return { ...cc, rows, title: titleP };
+    });
+
+    return {
+        fromCardTable: true,
+        spTree,
+        frame,
+        cards,
+        spec: {
+            X0: frame.box.x,
+            X1: frame.box.x + frame.box.w,
+            y0: frame.box.y,
+            gap,
+            numW,
+            headH,
+            bodyH: totalBodyH,
+            pitch,
+            headFill: tcFillOf(c0.tc) || '224F77',
+            bodyFill: tcFillOf(numTc) || 'FFFFFF',
+            bodyLine: tcLineOf(numTc, 'lnL') || { color: '7F8FA9', w: 9525, dash: 'solid' },
+            sep: tcLineOf(numTc, 'lnB') || { color: 'D9D9D9', w: 6350, dash: 'sysDot' },
+            numColor,
+            wordText: wordP ? descendants(wordP, 't').map(t => t.textContent).join('').trim() : '',
+            rp: {
+                roman: pRPrXml(romanP),
+                word: pRPrXml(wordP),
+                title: pRPrXml(titleP),
+                num: numRPr,
+                rowTitle: pRPrXml(rowTitleP),
+                page: pRPrXml(pageP)
+            }
+        }
+    };
+}
+
 export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapters, showPage = true }) {
-    const probe = detectCards(parseXml(templateXml), layoutXfrms, slideSize);
+    const probeDoc = parseXml(templateXml);
+    const probe = detectCards(probeDoc, layoutXfrms, slideSize) || detectCardTable(probeDoc, layoutXfrms);
     if (!probe) throw new Error('카드형 전체 목차 샘플에서 장 카드를 찾지 못했습니다.');
     const warnings = [];
     const perSlide = probe.cards.length;
@@ -1199,45 +1324,57 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
     const per = Math.ceil(chapters.length / nSlides);
     const pages = [];
     for (let i = 0; i < chapters.length; i += per) pages.push(chapters.slice(i, i + per));
-    const withSub = probe.cards.some(c => c.count && /항/.test(c.count.text));
 
     const slides = pages.map(chs => {
         const doc = parseXml(templateXml);
-        const det = detectCards(doc, layoutXfrms, slideSize);
+        const det = detectCards(doc, layoutXfrms, slideSize) || detectCardTable(doc, layoutXfrms);
         const { cards, spTree } = det;
-        // 견본 카드: 가장 흔한 제목 글자 크기를 쓰는 첫 카드
-        const fontOf = (c) => c.rows[0]?.title.fontSize || 0;
-        const freq = {};
-        cards.forEach(c => { freq[fontOf(c)] = (freq[fontOf(c)] || 0) + 1; });
-        const modeFont = Number(Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0]);
-        const tc = cards.find(c => c.rows.length && fontOf(c) === modeFont) || cards.find(c => c.rows.length);
-        const singleH = Math.min(...tc.rows.map(r => r.title.box.h));
-        const tr = tc.rows.find(r => r.title.box.h <= singleH * 1.2) || tc.rows[0];
-        const pitch = median(tc.rows.slice(1).map((r, i) => r.top - tc.rows[i].top)) || singleH * 2.2;
 
-        // 서식
-        const headFill = solidOf(tc.header.el) || '224F77';
-        const bodyFill = solidOf(tc.body.el);
-        const bodyLine = lineOf(tc.body.el) || { color: '7F8FA9', w: 9525, dash: 'solid' };
-        const sepLeaf = tr.seps[0];
-        const sep = (sepLeaf && lineOf(sepLeaf.el)) || { color: 'D9D9D9', w: 6350, dash: 'sysDot' };
-        const oval = tr.leaves.find(l => !l.hasText && l.el.localName === 'sp' && solidOf(l.el));
-        const numColor = (oval && solidOf(oval.el)) || '0072BA';
-        const rp = {
-            roman: rPrXml(tc.roman), word: rPrXml(tc.word), title: rPrXml(tc.title), count: rPrXml(tc.count),
-            num: rPrXml(tr.num), rowTitle: rPrXml(tr.title), page: rPrXml(tr.page)
-        };
+        let headFill, bodyFill, bodyLine, sep, numColor, rp, X0, X1, y0, gap, numW, headH, bodyH, rawBodyH, pitch, wordText;
+        if (det.fromCardTable) {
+            ({ headFill, bodyFill, bodyLine, sep, numColor, rp, X0, X1, y0, gap, headH, pitch, wordText } = det.spec);
+            rawBodyH = det.spec.bodyH;
+            bodyH = rawBodyH * 0.97;
+            const n = chs.length;
+            const colW = Math.floor((X1 - X0 - gap * (n - 1)) / n);
+            numW = Math.round(Math.min(colW * 0.25, Math.max(0.26 * IN, det.spec.numW)));
+        } else {
+            const fontOf = (c) => c.rows[0]?.title.fontSize || 0;
+            const freq = {};
+            cards.forEach(c => { freq[fontOf(c)] = (freq[fontOf(c)] || 0) + 1; });
+            const modeFont = Number(Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0]);
+            const tc = cards.find(c => c.rows.length && fontOf(c) === modeFont) || cards.find(c => c.rows.length);
+            const singleH = Math.min(...tc.rows.map(r => r.title.box.h));
+            const tr = tc.rows.find(r => r.title.box.h <= singleH * 1.2) || tc.rows[0];
+            pitch = median(tc.rows.slice(1).map((r, i) => r.top - tc.rows[i].top)) || singleH * 2.2;
 
-        // 배치: 샘플 카드 영역 전체 폭을 장 수로 똑같이 나눔
-        const X0 = Math.min(...cards.map(c => c.x0));
-        const X1 = Math.max(...cards.map(c => c.x1));
-        const gap = median(cards.slice(1).map((c, i) => c.x0 - cards[i].x1).filter(g => g >= 0)) ?? 0.1 * IN;
+            headFill = solidOf(tc.header.el) || '224F77';
+            bodyFill = solidOf(tc.body.el);
+            bodyLine = lineOf(tc.body.el) || { color: '7F8FA9', w: 9525, dash: 'solid' };
+            const sepLeaf = tr.seps[0];
+            sep = (sepLeaf && lineOf(sepLeaf.el)) || { color: 'D9D9D9', w: 6350, dash: 'sysDot' };
+            const oval = tr.leaves.find(l => !l.hasText && l.el.localName === 'sp' && solidOf(l.el));
+            numColor = (oval && solidOf(oval.el)) || '0072BA';
+            rp = {
+                roman: rPrXml(tc.roman), word: rPrXml(tc.word), title: rPrXml(tc.title), count: rPrXml(tc.count),
+                num: rPrXml(tr.num), rowTitle: rPrXml(tr.title), page: rPrXml(tr.page)
+            };
+            X0 = Math.min(...cards.map(c => c.x0));
+            X1 = Math.max(...cards.map(c => c.x1));
+            y0 = tc.y0;
+            gap = median(cards.slice(1).map((c, i) => c.x0 - cards[i].x1).filter(g => g >= 0)) ?? 0.1 * IN;
+            const n = chs.length;
+            const colW = Math.floor((X1 - X0 - gap * (n - 1)) / n);
+            numW = Math.round(Math.min(colW * 0.25, Math.max(0.26 * IN, (tr.title.box.x - tc.x0) * 0.85)));
+            headH = tc.header.box.h;
+            rawBodyH = tc.body.box.h;
+            bodyH = rawBodyH * 0.97;
+            wordText = tc.word ? tc.word.text.trim() : '';
+        }
+
         const n = chs.length;
         const colW = Math.floor((X1 - X0 - gap * (n - 1)) / n);
-        const numW = Math.round(Math.min(colW * 0.25, Math.max(0.26 * IN, (tr.title.box.x - tc.x0) * 0.85)));
         const titleW = colW - numW;
-        const headH = tc.header.box.h;
-        const bodyH = tc.body.box.h * 0.97; // 뷰어별 줄 높이 차이 여유
 
         // 행 높이 추정 (두 줄 제목 반영), 몸통 높이에 맞게 글자 축소
         const M = Math.max(...chs.map(c => c.sections.filter(s => s.include !== false).length), 1);
@@ -1264,7 +1401,7 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
         while (floor > 0 && sumWith(floor) > bodyH) floor -= 0.01 * IN;
         const rowH = need.map(h => Math.round(Math.max(h, floor, 0)));
         const used = rowH.reduce((a, b) => a + b, 0);
-        const fillerH = Math.max(0, Math.round(tc.body.box.h - used - 45720));
+        const fillerH = Math.max(0, Math.round(rawBodyH - used - 45720));
 
         // 표 열: [번호, 제목] × 장, 사이에 간격 열
         const grid = [];
@@ -1275,7 +1412,7 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
         let headCells = '';
         chs.forEach((c, i) => {
             const titleScale = Math.min(1, ((colW - 2 * 0.12 * IN) / IN) / Math.max(0.01, textWidthIn(c.title, szOf(rp.title), true)));
-            const paras = (tc.word ? para(rp.word, tc.word.text.trim(), 'r') : '')
+            const paras = (wordText ? para(rp.word, wordText, 'r') : '')
                 + para(rp.roman, c.roman || String(c.num ?? ''), 'l')
                 + para(tuneRPr(rp.title, { scale: Math.max(0.7, titleScale) }), c.title, 'l');
             headCells += cellXml({ paras, fillColor: headFill, span: 2, mar: { l: Math.round(0.12 * IN), r: Math.round(0.1 * IN), t: Math.round(0.06 * IN), b: Math.round(0.06 * IN) }, anchor: 't' });
@@ -1315,12 +1452,17 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
         const totalH = headH + used + Math.max(fillerH, 45720);
         const frameXml = `<p:graphicFrame xmlns:p="${P_NS}" xmlns:a="${A_NS}" xmlns:r="${R_NS}">`
             + `<p:nvGraphicFramePr><p:cNvPr id="${nextShapeId(doc)}" name="전체 목차 표"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>`
-            + `<p:xfrm><a:off x="${Math.round(X0)}" y="${Math.round(tc.y0)}"/><a:ext cx="${Math.round(totalW)}" cy="${Math.round(totalH)}"/></p:xfrm>`
+            + `<p:xfrm><a:off x="${Math.round(X0)}" y="${Math.round(y0)}"/><a:ext cx="${Math.round(totalW)}" cy="${Math.round(totalH)}"/></p:xfrm>`
             + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/>`
             + `<a:tblGrid>${grid.map(w => `<a:gridCol w="${w}"/>`).join('')}</a:tblGrid>${rowsXml}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
 
-        // 샘플 카드 지우고 표 넣기
-        cards.forEach(c => c.members.forEach(l => { const u = rowUnits({ leaves: [l] })[0]; u.parentNode?.removeChild(u); }));
+        // 샘플 카드 또는 기존 카드표 지우고 새 표 넣기
+        if (det.fromCardTable) {
+            const u = rowUnits({ leaves: [det.frame] })[0];
+            u.parentNode?.removeChild(u);
+        } else {
+            cards.forEach(c => c.members.forEach(l => { const u = rowUnits({ leaves: [l] })[0]; u.parentNode?.removeChild(u); }));
+        }
         const frame = parseXml(frameXml).documentElement;
         appendShape(spTree, doc.importNode ? doc.importNode(frame, true) : frame);
         return serializeXml(doc);
