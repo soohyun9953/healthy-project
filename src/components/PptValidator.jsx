@@ -1396,14 +1396,143 @@ export default function PptValidator({ apiKey, llmProvider = 'gemini', omniRoute
             totalSlides: calculatedTotalPages
           });
         } else {
-        // 1. 모든 슬라이드 파일 추출 및 정렬
-        const slideFiles = Object.keys(zip.files).filter(p => 
-          p.startsWith('ppt/slides/slide') && p.endsWith('.xml')
+        // 1. 모든 슬라이드 파일 추출 및 정렬 (presentation.xml sldIdLst 표시 순서 우선)
+        const rawSlideFiles = Object.keys(zip.files).filter(p => 
+          /^ppt\/slides\/slide\d+\.xml$/.test(p)
         ).sort((a, b) => {
           const numA = parseInt(a.replace(/[^\d]/g, ''), 10);
           const numB = parseInt(b.replace(/[^\d]/g, ''), 10);
           return numA - numB;
         });
+
+        const resolveZipPath = (basePath, target) => {
+          if (!target) return '';
+          if (target.startsWith('/')) return target.slice(1);
+          const parts = basePath.split('/').slice(0, -1);
+          target.split('/').forEach(seg => {
+            if (seg === '..') parts.pop();
+            else if (seg && seg !== '.') parts.push(seg);
+          });
+          return parts.join('/');
+        };
+
+        const readPartRelsList = async (partPath) => {
+          const segs = partPath.split('/');
+          const fn = segs.pop();
+          const relsPath = `${segs.join('/')}/_rels/${fn}.rels`;
+          if (!zip.files[relsPath]) return [];
+          try {
+            const relsText = await zip.file(relsPath).async('text');
+            const rDoc = new DOMParser().parseFromString(relsText, 'application/xml');
+            const relEls = rDoc.getElementsByTagName('Relationship');
+            const out = [];
+            for (let ri = 0; ri < relEls.length; ri++) {
+              const r = relEls[ri];
+              if (r.getAttribute('TargetMode') === 'External') continue;
+              out.push({
+                id: r.getAttribute('Id') || '',
+                type: r.getAttribute('Type') || '',
+                target: resolveZipPath(partPath, r.getAttribute('Target') || '')
+              });
+            }
+            return out;
+          } catch {
+            return [];
+          }
+        };
+
+        let slideFiles = rawSlideFiles;
+        try {
+          if (zip.files['ppt/presentation.xml']) {
+            const presDoc = new DOMParser().parseFromString(await zip.file('ppt/presentation.xml').async('text'), 'application/xml');
+            const presRels = await readPartRelsList('ppt/presentation.xml');
+            const presRelMap = new Map(presRels.map(r => [r.id, r.target]));
+            const ordered = [];
+            const sldIdLst = presDoc.getElementsByTagNameNS('*', 'sldIdLst')[0];
+            if (sldIdLst) {
+              const sldIds = sldIdLst.getElementsByTagNameNS('*', 'sldId');
+              for (let si = 0; si < sldIds.length; si++) {
+                const el = sldIds[si];
+                const rid = el.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || el.getAttribute('r:id');
+                const t = rid ? presRelMap.get(rid) : null;
+                if (t && zip.files[t] && !ordered.includes(t)) ordered.push(t);
+              }
+            }
+            if (ordered.length > 0) {
+              rawSlideFiles.forEach(f => { if (!ordered.includes(f)) ordered.push(f); });
+              slideFiles = ordered;
+            }
+          }
+        } catch {
+          slideFiles = rawSlideFiles;
+        }
+
+        // 레이아웃·마스터의 개체 틀(placeholder) 좌표(x, y, cx, cy) 캐시 (상속 도형 좌표 복원용)
+        const phXfrmCache = new Map();
+        const extractPhXfrmsFromXml = (doc) => {
+          const map = {};
+          const nodes = doc.getElementsByTagName('*');
+          for (let ni = 0; ni < nodes.length; ni++) {
+            const sp = nodes[ni];
+            const ln = sp.localName || sp.tagName.split(':').pop();
+            if (ln !== 'sp') continue;
+            const childs = sp.getElementsByTagName('*');
+            let phType = '', phIdx = '', hasPh = false;
+            let offNode = null, extNode = null;
+            for (let ci = 0; ci < childs.length; ci++) {
+              const c = childs[ci];
+              const cn = c.localName || c.tagName.split(':').pop();
+              if (cn === 'ph') {
+                hasPh = true;
+                phType = c.getAttribute('type') || '';
+                phIdx = c.getAttribute('idx') || '';
+              } else if (cn === 'off' && !offNode) {
+                offNode = c;
+              } else if (cn === 'ext' && !extNode) {
+                extNode = c;
+              }
+            }
+            if (!hasPh || !offNode) continue;
+            const box = {
+              x: parseInt(offNode.getAttribute('x') || '0', 10),
+              y: parseInt(offNode.getAttribute('y') || '0', 10),
+              cx: extNode ? parseInt(extNode.getAttribute('cx') || '0', 10) : null,
+              cy: extNode ? parseInt(extNode.getAttribute('cy') || '0', 10) : null
+            };
+            const effType = phType || 'body';
+            if (phIdx) map[`${effType}|${phIdx}`] = box;
+            if (phIdx) map[`idx:${phIdx}`] = box;
+            if (phType && !map[`type:${phType}`]) map[`type:${phType}`] = box;
+          }
+          return map;
+        };
+
+        const getLayoutPhXfrms = async (slidePath) => {
+          const sRels = await readPartRelsList(slidePath);
+          const layoutRel = sRels.find(r => /slideLayout$/.test(r.type));
+          if (!layoutRel || !layoutRel.target || !zip.files[layoutRel.target]) return {};
+          const layoutPath = layoutRel.target;
+          if (phXfrmCache.has(layoutPath)) return phXfrmCache.get(layoutPath);
+          let merged = {};
+          try {
+            const lRels = await readPartRelsList(layoutPath);
+            const masterRel = lRels.find(r => /slideMaster$/.test(r.type));
+            if (masterRel && masterRel.target && zip.files[masterRel.target]) {
+              const masterPath = masterRel.target;
+              if (!phXfrmCache.has(masterPath)) {
+                const mDoc = new DOMParser().parseFromString(await zip.file(masterPath).async('text'), 'application/xml');
+                phXfrmCache.set(masterPath, extractPhXfrmsFromXml(mDoc));
+              }
+              merged = { ...phXfrmCache.get(masterPath) };
+            }
+            const lDoc = new DOMParser().parseFromString(await zip.file(layoutPath).async('text'), 'application/xml');
+            merged = { ...merged, ...extractPhXfrmsFromXml(lDoc) };
+          } catch {
+            merged = {};
+          }
+          phXfrmCache.set(layoutPath, merged);
+          return merged;
+        };
 
         // 미디어 리소스 목록 추출 (맥 이미지 누락 대조용)
         const mediaFiles = Object.keys(zip.files).filter(p => p.startsWith('ppt/media/'));
@@ -1417,6 +1546,7 @@ export default function PptValidator({ apiKey, llmProvider = 'gemini', omniRoute
           const slidePath = slideFiles[sIdx];
           const slideNum = sIdx + 1;
           const slideXmlStr = await zip.file(slidePath).async('text');
+          const layoutPhMap = await getLayoutPhXfrms(slidePath);
           
           const parser = new DOMParser();
           const xmlDoc = parser.parseFromString(slideXmlStr, 'application/xml');
@@ -1465,6 +1595,8 @@ export default function PptValidator({ apiKey, llmProvider = 'gemini', omniRoute
               // 2-2. Shape 이름 및 ph 속성 추출
               let shapeName = '';
               let phType = '';
+              let phIdx = '';
+              let hasPh = false;
               for (let k = 0; k < childs.length; k++) {
                 const cNode = childs[k];
                 const cName = cNode.localName || cNode.tagName.split(':').pop();
@@ -1472,7 +1604,24 @@ export default function PptValidator({ apiKey, llmProvider = 'gemini', omniRoute
                   shapeName = cNode.getAttribute('name') || '';
                 }
                 if (cName === 'ph') {
+                  hasPh = true;
                   phType = cNode.getAttribute('type') || '';
+                  phIdx = cNode.getAttribute('idx') || '';
+                }
+              }
+
+              // 슬라이드 XML에 좌표가 생략된 개체 틀(placeholder)은 레이아웃/마스터 좌표를 상속
+              if (hasPh && (x === null || y === null)) {
+                const effType = phType || 'body';
+                const inherited = (phIdx && layoutPhMap[`${effType}|${phIdx}`])
+                  || (phIdx && layoutPhMap[`idx:${phIdx}`])
+                  || (phType && layoutPhMap[`type:${phType}`])
+                  || null;
+                if (inherited) {
+                  if (x === null) x = inherited.x;
+                  if (y === null) y = inherited.y;
+                  if (cx === null) cx = inherited.cx;
+                  if (cy === null) cy = inherited.cy;
                 }
               }
 
