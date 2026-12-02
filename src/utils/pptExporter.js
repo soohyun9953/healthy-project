@@ -1294,15 +1294,140 @@ export async function processPptBatch(pptFile, options) {
     const serializer = new XMLSerializer();
     const nsA = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 
-    // 슬라이드 파일 장수 추출
+    // 슬라이드 파일 장수 추출 (폴백용)
     const extractSlideNum = (pathStr) => {
         const m = pathStr.match(/\d+/);
         return m ? parseInt(m[0], 10) : 0;
     };
 
-    const slideFileList = allFiles
-        .filter(k => k.startsWith('ppt/slides/slide') && k.endsWith('.xml') && !k.includes('_rels'))
-        .sort((a, b) => extractSlideNum(a) - extractSlideNum(b));
+    // 상대 경로 해석 헬퍼 (slide -> slideLayout -> slideMaster 등)
+    const resolveZipPath = (basePartPath, target) => {
+        if (!target) return null;
+        if (target.startsWith('/')) return target.slice(1);
+        const parts = basePartPath.split('/');
+        parts.pop();
+        for (const seg of target.split('/')) {
+            if (!seg || seg === '.') continue;
+            if (seg === '..') parts.pop();
+            else parts.push(seg);
+        }
+        return parts.join('/');
+    };
+
+    // OOXML 파트별 .rels 관계 목록 읽기 (PizZip 동기식)
+    const readPartRelsList = (partPath) => {
+        const slashIdx = partPath.lastIndexOf('/');
+        const dir = slashIdx >= 0 ? partPath.slice(0, slashIdx) : '';
+        const file = slashIdx >= 0 ? partPath.slice(slashIdx + 1) : partPath;
+        const relsPath = dir ? `${dir}/_rels/${file}.rels` : `_rels/${file}.rels`;
+        if (!zip.files[relsPath]) return [];
+        try {
+            const relsStr = zip.file(relsPath).asText();
+            const relsDoc = parser.parseFromString(relsStr, 'application/xml');
+            const relNodes = Array.from(relsDoc.getElementsByTagName('Relationship'));
+            return relNodes.map(n => ({
+                id: n.getAttribute('Id') || '',
+                type: n.getAttribute('Type') || '',
+                target: n.getAttribute('Target') || ''
+            }));
+        } catch {
+            return [];
+        }
+    };
+
+    // ppt/presentation.xml의 <p:sldIdLst> 실제 표시 순서대로 슬라이드 경로 반환
+    const getOrderedSlideFiles = () => {
+        const fallback = allFiles
+            .filter(k => k.startsWith('ppt/slides/slide') && k.endsWith('.xml') && !k.includes('_rels'))
+            .sort((a, b) => extractSlideNum(a) - extractSlideNum(b));
+
+        if (!zip.files['ppt/presentation.xml']) return fallback;
+        try {
+            const presXmlStr = zip.file('ppt/presentation.xml').asText();
+            const presDoc = parser.parseFromString(presXmlStr, 'application/xml');
+            const sldIdLst = presDoc.getElementsByTagNameNS('*', 'sldIdLst')[0];
+            if (!sldIdLst) return fallback;
+            const presRels = readPartRelsList('ppt/presentation.xml');
+            const relMap = new Map(presRels.map(r => [r.id, r.target]));
+            const ordered = [];
+            const seen = new Set();
+            const sldIdNodes = Array.from(sldIdLst.getElementsByTagNameNS('*', 'sldId'));
+            sldIdNodes.forEach(node => {
+                const rid = node.getAttribute('r:id') || node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || '';
+                const target = rid ? relMap.get(rid) : null;
+                if (target) {
+                    const resolved = resolveZipPath('ppt/presentation.xml', target);
+                    if (resolved && zip.files[resolved] && !seen.has(resolved)) {
+                        ordered.push(resolved);
+                        seen.add(resolved);
+                    }
+                }
+            });
+            return ordered.length > 0 ? ordered : fallback;
+        } catch {
+            return fallback;
+        }
+    };
+
+    // 레이아웃/마스터 개체 틀(placeholder) 좌표 추출 및 캐시
+    const phXfrmCache = new Map();
+    const extractPhXfrmsFromXml = (xmlStr) => {
+        const map = {};
+        try {
+            const doc = parser.parseFromString(xmlStr, 'application/xml');
+            if (doc.getElementsByTagName('parsererror').length > 0) return map;
+            const spNodes = Array.from(doc.getElementsByTagNameNS('*', 'sp'));
+            spNodes.forEach(sp => {
+                const ph = sp.getElementsByTagNameNS('*', 'ph')[0];
+                if (!ph) return;
+                const off = sp.getElementsByTagNameNS('*', 'off')[0];
+                if (!off) return;
+                const xAttr = off.getAttribute('x');
+                const yAttr = off.getAttribute('y');
+                if (xAttr === null || yAttr === null) return;
+                const phType = ph.getAttribute('type') || '';
+                const phIdx = ph.getAttribute('idx') || '';
+                const effType = phType || 'body';
+                const xfrm = { x: parseInt(xAttr, 10), y: parseInt(yAttr, 10) };
+                if (phIdx) {
+                    map[`${effType}|${phIdx}`] = xfrm;
+                    if (!map[`idx:${phIdx}`]) map[`idx:${phIdx}`] = xfrm;
+                }
+                if (phType && !map[`type:${phType}`]) {
+                    map[`type:${phType}`] = xfrm;
+                }
+            });
+        } catch {
+            // ignore
+        }
+        return map;
+    };
+
+    const getLayoutPhXfrms = (slidePath) => {
+        const rels = readPartRelsList(slidePath);
+        const layoutRel = rels.find(r => r.type.endsWith('/slideLayout'));
+        if (!layoutRel) return {};
+        const layoutPath = resolveZipPath(slidePath, layoutRel.target);
+        if (!layoutPath) return {};
+        if (phXfrmCache.has(layoutPath)) return phXfrmCache.get(layoutPath);
+
+        let combined = {};
+        const layoutRels = readPartRelsList(layoutPath);
+        const masterRel = layoutRels.find(r => r.type.endsWith('/slideMaster'));
+        if (masterRel) {
+            const masterPath = resolveZipPath(layoutPath, masterRel.target);
+            if (masterPath && zip.files[masterPath]) {
+                combined = { ...combined, ...extractPhXfrmsFromXml(zip.file(masterPath).asText()) };
+            }
+        }
+        if (zip.files[layoutPath]) {
+            combined = { ...combined, ...extractPhXfrmsFromXml(zip.file(layoutPath).asText()) };
+        }
+        phXfrmCache.set(layoutPath, combined);
+        return combined;
+    };
+
+    const slideFileList = getOrderedSlideFiles();
     totalSlideCount = slideFileList.length;
 
     if (totalSlideCount === 0) {
@@ -1405,9 +1530,7 @@ export async function processPptBatch(pptFile, options) {
     // add_title_page_numbers 실행 여부나 동일 제목 반복 여부와 무관하게,
     // add_space_before_parenthesis가 켜져 있으면 모든 슬라이드의 제목 Shape을 순회하며 '글자(내용)' -> '글자 (내용)'으로 100% 보정
     if (add_space_before_parenthesis) {
-        const slide_files = allFiles
-            .filter(k => k.startsWith('ppt/slides/slide') && k.endsWith('.xml') && !k.includes('_rels'))
-            .sort((a, b) => extractSlideNum(a) - extractSlideNum(b));
+        const slide_files = slideFileList;
 
         slide_files.forEach(slide_path => {
             const slide_xml_str = zip.file(slide_path).asText();
@@ -1474,16 +1597,23 @@ export async function processPptBatch(pptFile, options) {
 
     // 💡 [1.5단계: 상단 넘버링(1·2·3레벨) 분석 및 넘버링 오류 자동 수정]
     if (fix_title_numbering) {
-        const slide_files = allFiles
-            .filter(k => k.startsWith('ppt/slides/slide') && k.endsWith('.xml') && !k.includes('_rels'))
-            .sort((a, b) => extractSlideNum(a) - extractSlideNum(b));
+        const slide_files = slideFileList;
 
         const romanMap = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
         const unicodeRomanMap = { 'Ⅰ': 1, 'Ⅱ': 2, 'Ⅲ': 3, 'Ⅳ': 4, 'Ⅴ': 5, 'Ⅵ': 6, 'Ⅶ': 7, 'Ⅷ': 8, 'Ⅸ': 9, 'Ⅹ': 10 };
-        const romanRegex = /^\s*(I|II|III|IV|V|VI|VII|VIII|IX|X|Ⅰ|Ⅱ|Ⅲ|Ⅳ|Ⅴ|Ⅵ|Ⅶ|Ⅷ|Ⅸ|Ⅹ)[\.\s]/i;
-        const numRegex = /^\s*(\d+(?:\.\d+)*)([\.\s]*)(.*)$/;
+        const romanRegex = /^\s*(I|II|III|IV|V|VI|VII|VIII|IX|X|Ⅰ|Ⅱ|Ⅲ|Ⅳ|Ⅴ|Ⅵ|Ⅶ|Ⅷ|Ⅸ|Ⅹ)(\.\s*|\s+)(.*)$/i;
+        // 번호 뒤에 반드시 점(.) 또는 공백이 와야 함 ('1/31', '10%' 등 분수/수치 오매칭 방지)
+        const numRegex = /^\s*(\d+(?:\.\d+)*)(\.\s*|\s+)(.*)$/;
         const yearRegex = /^\s*(19|20)\d{2}\b/;
+        const fractionRegex = /^\s*\d+\s*\/\s*\d+\b/;
         const stripPageSuffix = (t) => String(t || '').replace(/\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/, '').trim();
+        const extractFullTopicKey = (t) => stripPageSuffix(t).replace(/\s+/g, '');
+        // '>' 하위 주제 구분자 앞의 핵심 제목(공백 정규화)으로 동일 소절 여부 판별
+        const extractMainTopicKey = (t) => {
+            const noPage = stripPageSuffix(t);
+            const mainPart = noPage.split(/\s*[>›»]\s*/)[0].trim();
+            return mainPart.replace(/\s+/g, '');
+        };
 
         const replaceFirstRunText = (nodes, newText) => {
             if (!nodes || nodes.length === 0) return;
@@ -1496,15 +1626,20 @@ export async function processPptBatch(pptFile, options) {
         let lastL1Num = null;
         let lastL2Major = null;
         let lastL2Sub = null;
-        let lastL2Title = '';
+        let lastL2OrigSub = null;
+        let lastL2MainKey = '';
+        let lastL2FullKey = '';
         let lastL3Major = null;
         let lastL3Minor = null;
         let lastL3Sub = null;
-        let lastL3Title = '';
+        let lastL3OrigSub = null;
+        let lastL3MainKey = '';
+        let lastL3FullKey = '';
 
         slide_files.forEach(slide_path => {
             const slide_xml_str = zip.file(slide_path).asText();
             const xml_doc = parser.parseFromString(slide_xml_str, 'application/xml');
+            const layoutPhMap = getLayoutPhXfrms(slide_path);
             let slideModified = false;
 
             const shapes = Array.from(xml_doc.getElementsByTagNameNS('*', 'sp'));
@@ -1515,52 +1650,81 @@ export async function processPptBatch(pptFile, options) {
                 if (!txBody) return;
                 const tNodes = Array.from(txBody.getElementsByTagNameNS('*', 't'));
                 if (tNodes.length === 0) return;
-                const txt = tNodes.map(n => n.textContent || '').join('').trim();
-                if (!txt || txt.startsWith('<') || yearRegex.test(txt) || txt.length > 60 || txt.includes('|')) return;
+                const rawTxt = tNodes.map(n => n.textContent || '').join('');
+                const txt = rawTxt.trim();
+                if (!txt || txt.startsWith('<') || yearRegex.test(txt) || fractionRegex.test(txt) || txt.length > 60 || txt.includes('|')) return;
 
                 const cNvPr = sp.getElementsByTagNameNS('*', 'cNvPr')[0];
                 const ph = sp.getElementsByTagNameNS('*', 'ph')[0];
                 const spName = cNvPr ? (cNvPr.getAttribute('name') || '').toLowerCase() : '';
-                const phType = ph ? ph.getAttribute('type') : '';
+                const hasPh = Boolean(ph);
+                const phType = ph ? (ph.getAttribute('type') || '') : '';
+                const phIdx = ph ? (ph.getAttribute('idx') || '') : '';
                 const isTitleShape = ['title', 'ctrTitle', 'subTitle'].includes(phType) ||
                     spName.includes('title') || spName.includes('header') || spName.includes('제목') || spName.includes('헤더');
 
                 const off = sp.getElementsByTagNameNS('*', 'off')[0];
-                const x = off && off.getAttribute('x') ? parseInt(off.getAttribute('x'), 10) : null;
-                const y = off && off.getAttribute('y') ? parseInt(off.getAttribute('y'), 10) : null;
+                let x = off && off.getAttribute('x') !== null ? parseInt(off.getAttribute('x'), 10) : null;
+                let y = off && off.getAttribute('y') !== null ? parseInt(off.getAttribute('y'), 10) : null;
 
-                if (isTitleShape || (y !== null && y < 1300000)) {
-                    headerCandidates.push({ txt, tNodes, x, y, isTitleShape });
+                // 슬라이드 XML에 좌표가 생략된 개체 틀(placeholder)은 레이아웃/마스터 좌표를 상속
+                if (hasPh && (x === null || y === null)) {
+                    const effType = phType || 'body';
+                    const inherited = (phIdx && layoutPhMap[`${effType}|${phIdx}`])
+                        || (phIdx && layoutPhMap[`idx:${phIdx}`])
+                        || (phType && layoutPhMap[`type:${phType}`])
+                        || null;
+                    if (inherited) {
+                        if (x === null) x = inherited.x;
+                        if (y === null) y = inherited.y;
+                    }
+                }
+
+                // 상단 헤더 후보: 제목 개체 틀, 상단 마스터 개체 틀(y < 1,300,000), 또는 최상단 일반 텍스트 상자(y < 750,000)
+                // (y ≈ 957,000 위치의 프로세스 메타 바 등 본문 상단 도형 오인 방지)
+                if (isTitleShape || (hasPh && y !== null && y < 1300000) || (!hasPh && y !== null && y < 750000)) {
+                    headerCandidates.push({ txt, rawTxt, tNodes, x, y, hasPh, isTitleShape });
                 }
             });
 
             let level1Num = null;
             let level1FromRight = false;
-            let level2Info = null;
+            let level1FromPh = false;
+            const level2Shapes = [];
             let level3Info = null;
 
             headerCandidates.forEach(cand => {
-                const { txt, tNodes, x, isTitleShape } = cand;
+                const { txt, rawTxt, tNodes, x, hasPh, isTitleShape } = cand;
                 const isRight = x !== null && x >= 5500000;
                 const rM = txt.match(romanRegex);
                 const nM = txt.match(numRegex);
 
                 if (rM && (isRight || !level1FromRight)) {
-                    const key = rM[1].toUpperCase();
-                    level1Num = romanMap[key] || unicodeRomanMap[rM[1]] || null;
-                    if (isRight) level1FromRight = true;
+                    if (!level1FromPh || hasPh) {
+                        const key = rM[1].toUpperCase();
+                        level1Num = romanMap[key] || unicodeRomanMap[rM[1]] || null;
+                        if (isRight) level1FromRight = true;
+                        if (hasPh && isRight) level1FromPh = true;
+                    }
                 } else if (nM) {
                     const parts = nM[1].split('.').map(n => parseInt(n, 10));
+                    const rest = (nM[3] || '').trim();
+                    if (!rest || rest.startsWith('/')) return;
+
                     if (parts.length === 1 && isRight) {
-                        level1Num = parts[0];
-                        level1FromRight = true;
+                        // 레이아웃/마스터 개체 틀(예: idx=11)이 이미 잡혔으면 일반 도형이 덮어쓰지 못하도록 보호
+                        if (!level1FromPh || hasPh) {
+                            level1Num = parts[0];
+                            level1FromRight = true;
+                            if (hasPh) level1FromPh = true;
+                        }
                     } else if (parts.length === 2) {
-                        level2Info = { txt, tNodes, parts, sep: nM[2] || ' ', rest: nM[3] || '' };
+                        level2Shapes.push({ txt, rawTxt, tNodes, parts, sep: nM[2] || ' ', rest: nM[3] || '', isTitleShape, hasPh });
                     } else if (parts.length >= 3) {
-                        level3Info = { txt, tNodes, parts, sep: nM[2] || ' ', rest: nM[3] || '' };
+                        if (!level3Info || isTitleShape) {
+                            level3Info = { txt, rawTxt, tNodes, parts, sep: nM[2] || ' ', rest: nM[3] || '', isTitleShape, hasPh };
+                        }
                     }
-                } else if (isTitleShape && !level3Info) {
-                    // 번호 없는 제목은 넘버링 수정 대상은 아니지만 추적용으로 유지
                 }
             });
 
@@ -1569,26 +1733,42 @@ export async function processPptBatch(pptFile, options) {
             }
             const activeL1 = level1Num ?? lastL1Num;
 
-            // 2레벨 (A.B) 분석 및 보정
+            // 2레벨 (A.B) 분석 및 보정 (좌상단 중분류 개체 틀과 2단 메인 제목이 공존하는 슬라이드 포함)
             let activeL2Major = null;
             let activeL2Sub = null;
-            if (level2Info) {
-                const { txt, tNodes, parts, sep, rest } = level2Info;
-                const baseL2Title = stripPageSuffix(rest);
-                const origMajor = parts[0];
-                const origSub = parts[1];
+            let l2ChangedFromPrev = false;
+
+            if (level2Shapes.length > 0) {
+                // 좌상단 중분류(!isTitleShape)를 대표 2레벨로 우선 선택, 없으면 첫 2단 제목 사용
+                const primaryL2 = level2Shapes.find(s => !s.isTitleShape) || level2Shapes[0];
+                const primaryMainKey = extractMainTopicKey(primaryL2.rest);
+                const primaryFullKey = extractFullTopicKey(primaryL2.rest);
+                const origMajor = primaryL2.parts[0];
+                const origSub = primaryL2.parts[1];
 
                 let expMajor = activeL1 !== null ? activeL1 : origMajor;
                 let expSub = origSub;
 
                 if (lastL2Major !== null && lastL2Sub !== null) {
-                    if (baseL2Title && baseL2Title === lastL2Title && expMajor === lastL2Major) {
-                        // 동일 중분류 제목 연속 시 직전 교정된 번호 유지
-                        expSub = lastL2Sub;
-                    } else if (expMajor === lastL2Major) {
-                        if (origSub !== lastL2Sub && origSub !== lastL2Sub + 1) {
+                    if (expMajor === lastL2Major) {
+                        const isSameFullTopic = Boolean(primaryFullKey && primaryFullKey === lastL2FullKey);
+                        const isSameMainTopic = Boolean(primaryMainKey && primaryMainKey === lastL2MainKey);
+                        const isSameOrigGroup = (origSub === lastL2Sub || origSub === lastL2OrigSub);
+
+                        if (isSameFullTopic) {
+                            // 완전 동일 중분류 연속 시 직전 교정된 번호 유지
+                            expSub = lastL2Sub;
+                        } else if (isSameMainTopic && isSameOrigGroup) {
+                            // 동일 중분류 내 '>' 하위주제 연속(예: 2.1 개요 -> 2.1 개요 > 경과) 시 번호 유지
+                            expSub = lastL2Sub;
+                        } else if (origSub === lastL2Sub + 1) {
+                            // 정상 순차 증가 유지 (하위주제 변경과 함께 번호가 1 증가한 경우도 존중)
                             expSub = lastL2Sub + 1;
-                        } else if (origSub === lastL2Sub && baseL2Title && baseL2Title !== lastL2Title) {
+                        } else if (origSub === lastL2Sub && primaryMainKey && !isSameMainTopic) {
+                            // 다른 중분류 제목인데 번호가 그대로 머문 경우 +1 보정
+                            expSub = lastL2Sub + 1;
+                        } else if (origSub !== lastL2Sub && origSub !== lastL2Sub + 1) {
+                            // 순차성 단절 시 +1 보정
                             expSub = lastL2Sub + 1;
                         }
                     } else {
@@ -1597,29 +1777,36 @@ export async function processPptBatch(pptFile, options) {
                     }
                 }
 
-                if (origMajor !== expMajor || origSub !== expSub) {
-                    const normalizedSep = sep || ' ';
-                    const fixedTxt = `${expMajor}.${expSub}${normalizedSep}${rest}`.trim();
-                    if (fixedTxt !== txt) {
-                        replaceFirstRunText(tNodes, fixedTxt);
-                        totalNumberingFixed++;
-                        slideModified = true;
+                l2ChangedFromPrev = (lastL2Major !== null && (expMajor !== lastL2Major || expSub !== lastL2Sub));
+
+                // 슬라이드 내 모든 2단 번호 개체(중분류 + 2단 제목)에 일관되게 보정 반영
+                level2Shapes.forEach(item => {
+                    if (item.parts[0] !== expMajor || item.parts[1] !== expSub) {
+                        const leadingWs = (item.rawTxt.match(/^\s*/) || [''])[0];
+                        const normalizedSep = item.sep || ' ';
+                        const fixedTxt = `${leadingWs}${expMajor}.${expSub}${normalizedSep}${item.rest}`.replace(/\s+$/, '');
+                        if (fixedTxt.trim() !== item.txt) {
+                            replaceFirstRunText(item.tNodes, fixedTxt);
+                            totalNumberingFixed++;
+                            slideModified = true;
+                        }
                     }
-                }
+                });
 
                 activeL2Major = expMajor;
                 activeL2Sub = expSub;
                 lastL2Major = expMajor;
                 lastL2Sub = expSub;
-                lastL2Title = baseL2Title;
+                lastL2OrigSub = origSub;
+                lastL2MainKey = primaryMainKey;
+                lastL2FullKey = primaryFullKey;
             }
 
             // 3레벨 (A.B.C) 분석 및 보정
             if (level3Info) {
-                const { txt, tNodes, parts, sep, rest } = level3Info;
-                const suffixMatch = txt.match(/(\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*)$/);
-                const existingSuffix = suffixMatch ? suffixMatch[1] : '';
-                const baseL3Title = stripPageSuffix(rest);
+                const { txt, rawTxt, tNodes, parts, sep, rest } = level3Info;
+                const mainL3Key = extractMainTopicKey(rest);
+                const fullL3Key = extractFullTopicKey(rest);
                 const origMajor = parts[0];
                 const origMinor = parts[1];
                 const origSub = parts[2];
@@ -1629,29 +1816,42 @@ export async function processPptBatch(pptFile, options) {
                 let expSub = origSub;
 
                 if (lastL3Major !== null && lastL3Minor !== null && lastL3Sub !== null) {
-                    if (baseL3Title && baseL3Title === lastL3Title && expMajor === lastL3Major && expMinor === lastL3Minor) {
-                        // 동일 소분류 제목 연속 시 직전 교정된 번호 유지
-                        expSub = lastL3Sub;
-                    } else if (expMajor === lastL3Major && expMinor === lastL3Minor) {
-                        if (origSub !== lastL3Sub && origSub !== lastL3Sub + 1) {
+                    if (expMajor === lastL3Major && expMinor === lastL3Minor) {
+                        const isSameFullTopic = Boolean(fullL3Key && fullL3Key === lastL3FullKey);
+                        const isSameMainTopic = Boolean(mainL3Key && mainL3Key === lastL3MainKey);
+                        const isSameOrigGroup = (origSub === lastL3Sub || origSub === lastL3OrigSub);
+
+                        if (isSameFullTopic) {
+                            // 완전 동일 소분류 연속 (예: (1/4) -> (2/4)) 시 직전 교정된 번호 유지
+                            expSub = lastL3Sub;
+                        } else if (isSameMainTopic && isSameOrigGroup) {
+                            // 동일 소분류 내 '>' 하위주제 연속 (예: 2.3.1 업무 기능 정의서 > A -> 2.3.1 업무 기능 정의서 > B) 시 번호 유지
+                            expSub = lastL3Sub;
+                        } else if (origSub === lastL3Sub + 1) {
+                            // 정상 순차 증가 유지 (예: 2.10.1 종합 > 이슈 -> 2.10.2 종합 > 개선방향)
                             expSub = lastL3Sub + 1;
-                        } else if (origSub === lastL3Sub && baseL3Title && baseL3Title !== lastL3Title) {
+                        } else if (origSub === lastL3Sub && mainL3Key && !isSameMainTopic) {
+                            // 주 제목이 바뀌었는데 번호가 그대로 머문 경우 +1 보정
+                            expSub = lastL3Sub + 1;
+                        } else if (origSub !== lastL3Sub && origSub !== lastL3Sub + 1) {
+                            // 순차성 단절 시 +1 보정
                             expSub = lastL3Sub + 1;
                         }
                     } else {
                         // 새로운 2레벨로 넘어감
                         if (origSub !== 1) expSub = 1;
                     }
-                } else if (origSub !== 1 && activeL2Sub !== null) {
-                    // 첫 3레벨이 1이 아닌 번호로 시작한 경우
+                } else if (origSub !== 1 && (l2ChangedFromPrev || expMinor === 1)) {
+                    // 이전 2레벨에서 넘어온 첫 3레벨 또는 1절의 첫 3레벨이 1이 아닌 번호로 시작한 경우 보정
+                    // (부분 분할 파일의 첫 슬라이드가 2.4.3 등으로 시작하는 경우는 유지)
                     expSub = 1;
                 }
 
                 if (origMajor !== expMajor || origMinor !== expMinor || origSub !== expSub) {
+                    const leadingWs = (rawTxt.match(/^\s*/) || [''])[0];
                     const normalizedSep = sep || ' ';
-                    const fixedCore = `${expMajor}.${expMinor}.${expSub}${normalizedSep}${baseL3Title}`.trim();
-                    const fixedTxt = existingSuffix ? `${fixedCore}${existingSuffix}` : fixedCore;
-                    if (fixedTxt !== txt) {
+                    const fixedTxt = `${leadingWs}${expMajor}.${expMinor}.${expSub}${normalizedSep}${rest}`.replace(/\s+$/, '');
+                    if (fixedTxt.trim() !== txt) {
                         replaceFirstRunText(tNodes, fixedTxt);
                         totalNumberingFixed++;
                         slideModified = true;
@@ -1661,7 +1861,9 @@ export async function processPptBatch(pptFile, options) {
                 lastL3Major = expMajor;
                 lastL3Minor = expMinor;
                 lastL3Sub = expSub;
-                lastL3Title = baseL3Title;
+                lastL3OrigSub = origSub;
+                lastL3MainKey = mainL3Key;
+                lastL3FullKey = fullL3Key;
             }
 
             if (slideModified) {
@@ -1673,9 +1875,7 @@ export async function processPptBatch(pptFile, options) {
 
     // 💡 [2단계: 동일 제목 슬라이드 일련번호 자동 추가 및 기존 (k/N) 오표기 재정렬] (선택 시에만 실행)
     if (add_title_page_numbers) {
-        const slide_files = allFiles
-            .filter(k => k.startsWith('ppt/slides/slide') && k.endsWith('.xml') && !k.includes('_rels'))
-            .sort((a, b) => extractSlideNum(a) - extractSlideNum(b));
+        const slide_files = slideFileList;
             
         const slide_titles = []; // [{ slidePath, xmlDoc, titleText, baseTitle, titleNodes }]
         
