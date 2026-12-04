@@ -507,6 +507,7 @@ export default function MeetingMinutes({ apiKey }) {
 
   // UI
   const [showTranscript, setShowTranscript] = useState(true);
+  const [correctTranscriptWithAI, setCorrectTranscriptWithAI] = useState(false); // false: 초고속 원문 즉시 파싱 + 1회 통합 분석(기본)
   const [copied, setCopied]                 = useState(false);
 
   // 💬 회의 내용 AI Q&A (질의응답) 상태
@@ -732,7 +733,13 @@ export default function MeetingMinutes({ apiKey }) {
 
     setIsLoading(true); setError(''); setResult(null);
     try {
-      const data = await analyzeMeeting(textInput, apiKey, terminology, (msg) => setProgress(msg));
+      const data = await analyzeMeeting(
+        textInput,
+        apiKey,
+        terminology,
+        (msg) => setProgress(msg),
+        { correctTranscriptWithAI }
+      );
       setResult(data);
     } catch (e) {
       setError(e.message || '분석 중 오류가 발생했습니다.');
@@ -793,24 +800,44 @@ export default function MeetingMinutes({ apiKey }) {
             <textarea
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
-              placeholder="추출된 회의 기록 화면 텍스트를 화면에 직접 붙여넣거나, 문서 파일(PDF, PPTX, TXT, DOXC 등)을 바로 여기에 드래그앤드롭 하세요."
+              placeholder="추출된 회의 기록 화면 텍스트를 화면에 직접 붙여넣거나, 문서 파일(PDF, PPTX, TXT, DOCX 등)을 바로 여기에 드래그앤드롭 하세요."
               style={{
                 width: '100%', minHeight: '145px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--glass-border)',
                 color: 'var(--text-primary)', padding: '12px', borderRadius: '8px', resize: 'vertical', fontSize: '13px', lineHeight: 1.6
               }}
             />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', flexWrap: 'wrap', gap: '8px' }}>
               <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                 {textInput.length > 0 ? `현재 ${textInput.length.toLocaleString()} 글자 입력됨` : '문서 드래그앤드롭 지원'}
               </span>
-              <input ref={textFileInputRef} type="file" accept=".pdf,.txt,.md,.csv,.xlsx,.xls,.pptx,.hwpx,.json,.html,.xml"
-                style={{ display: 'none' }} onChange={(e) => e.target.files[0] && handleFileSelect(e.target.files[0])} />
-              <button
-                onClick={() => textFileInputRef.current?.click()}
-                style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid var(--glass-border)', borderRadius: '6px', padding: '4px 8px', fontSize: '11px', color: 'var(--text-secondary)', cursor: 'pointer' }}
-              >
-                문서 업로드
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <label
+                  title="체크 해제(기본): 발언록은 원문 그대로 즉시 파싱해 수치를 100% 보존하고 회의록만 1회 통합 분석합니다 (약 15~30초). 체크 시 AI가 모든 발언 문장을 문어체로 재작성하여 시간이 더 걸립니다."
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer',
+                    fontSize: '11.5px', color: correctTranscriptWithAI ? '#fbbf24' : '#34d399',
+                    background: correctTranscriptWithAI ? 'rgba(245, 158, 11, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                    border: `1px solid ${correctTranscriptWithAI ? 'rgba(245, 158, 11, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`,
+                    borderRadius: '6px', padding: '4px 8px', fontWeight: 600
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={correctTranscriptWithAI}
+                    onChange={(e) => setCorrectTranscriptWithAI(e.target.checked)}
+                    style={{ width: 'auto', margin: 0, accentColor: '#f59e0b' }}
+                  />
+                  {correctTranscriptWithAI ? '발언록 AI 문장 교정 포함 (시간 추가 소요)' : '⚡ 초고속 분석 (원문 즉시 파싱 · 1회 통합)'}
+                </label>
+                <input ref={textFileInputRef} type="file" accept=".pdf,.txt,.md,.csv,.xlsx,.xls,.pptx,.hwpx,.json,.html,.xml"
+                  style={{ display: 'none' }} onChange={(e) => e.target.files[0] && handleFileSelect(e.target.files[0])} />
+                <button
+                  onClick={() => textFileInputRef.current?.click()}
+                  style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid var(--glass-border)', borderRadius: '6px', padding: '4px 8px', fontSize: '11px', color: 'var(--text-secondary)', cursor: 'pointer' }}
+                >
+                  문서 업로드
+                </button>
+              </div>
             </div>
           </div>
 

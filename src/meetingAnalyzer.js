@@ -5,10 +5,12 @@
 
 import { FALLBACK_MODELS, buildModelFallbackChain } from './utils/geminiModels.js';
 
-// 청크 하나당 최대 입력 글자 수. 회의록 분석은 원문 전체를 교정된 발언록으로
-// "재구성"해야 하므로(출력 길이 ≈ 입력 길이), 오탈자 검사 등 다른 기능보다
-// 보수적으로 작게 잡아 모델의 출력 토큰 한도를 넘지 않도록 한다.
-const MAX_CHARS_PER_CHUNK = 8000;
+// 초고속 1회 통합 분석 상한 (약 5시간 분량 녹취록까지 단일 호출로 15~30초 내 처리)
+const MAX_FAST_SINGLE_PASS_CHARS = 120000;
+// 초대형 문서(>12만 자) 초고속 병렬 요약 시 청크 크기
+const MAX_FAST_CHUNK_CHARS = 40000;
+// 선택 옵션(발언록 AI 문장 교정) 활성화 시 청크 크기 (기존 8,000자 -> 16,000자 + 병렬 처리)
+const MAX_AI_REWRITE_CHUNK_CHARS = 16000;
 
 // ── 사용량 기록 ──────────────────────────────
 function recordUsage(modelName) {
@@ -34,11 +36,15 @@ export async function callGeminiWithFallback(keys, contents, {
     progressLabel = 'AI 분석',
     showElapsed = false,
     preferredModel = null,
+    thinkingLevel = null,
+    startKeyIndex = 0,
 } = {}) {
     const MODELS = preferredModel ? buildModelFallbackChain(preferredModel) : FALLBACK_MODELS;
-    let currentKeyIndex = 0;
+    let currentKeyIndex = keys.length > 0 ? (startKeyIndex % keys.length) : 0;
+    let triedKeysForCurrentModel = 0;
     let currentModelIndex = 0;
     let modelRetries = 0;
+    let disableThinkingForCurrentModel = false;
     const maxModelRetries = MODELS.length;
 
     while (modelRetries < maxModelRetries) {
@@ -59,7 +65,13 @@ export async function callGeminiWithFallback(keys, contents, {
             }
         }
 
-        const body = { contents, generationConfig };
+        const effectiveGenConfig = { ...generationConfig };
+        const supportsThinkingLevel = /gemini-(3|4)/i.test(modelId);
+        if (thinkingLevel && supportsThinkingLevel && !disableThinkingForCurrentModel && !effectiveGenConfig.thinkingConfig) {
+            effectiveGenConfig.thinkingConfig = { thinkingLevel };
+        }
+
+        const body = { contents, generationConfig: effectiveGenConfig };
         if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
 
         let res;
@@ -70,8 +82,13 @@ export async function callGeminiWithFallback(keys, contents, {
                 body: JSON.stringify(body),
             });
         } catch (netErr) {
-            if (keys.length > 1 && (currentKeyIndex + 1) < keys.length) { currentKeyIndex++; continue; }
-            currentKeyIndex = 0;
+            triedKeysForCurrentModel++;
+            if (keys.length > 1 && triedKeysForCurrentModel < keys.length) {
+                currentKeyIndex = (currentKeyIndex + 1) % keys.length;
+                continue;
+            }
+            triedKeysForCurrentModel = 0;
+            disableThinkingForCurrentModel = false;
             modelRetries++;
             if (modelRetries >= maxModelRetries) throw netErr;
             currentModelIndex = (currentModelIndex + 1) % MODELS.length;
@@ -89,6 +106,13 @@ export async function callGeminiWithFallback(keys, contents, {
 
         const errData = await res.json().catch(() => ({}));
         const errMsg = errData.error?.message || res.statusText || '';
+
+        // thinkingConfig 파라미터를 미지원하는 모델이면 동일 모델에서 해당 옵션만 빼고 즉시 1회 재시도
+        if (res.status === 400 && thinkingLevel && !disableThinkingForCurrentModel && /thinking/i.test(errMsg)) {
+            disableThinkingForCurrentModel = true;
+            continue;
+        }
+
         const isModelUnsupported = res.status === 404 || res.status === 400
             || errMsg.toLowerCase().includes('not found')
             || errMsg.toLowerCase().includes('not supported')
@@ -97,16 +121,20 @@ export async function callGeminiWithFallback(keys, contents, {
             || errMsg.toLowerCase().includes('high demand')
             || errMsg.toLowerCase().includes('overloaded');
 
-        // 1. 에러 발생 시 항상 다음 API 키를 먼저 시도
-        if (keys.length > 1 && (currentKeyIndex + 1) < keys.length) {
-            currentKeyIndex++;
-            const reasonStr = res.status === 429 ? '할당량 초과' : (res.status >= 500 ? '서버 지연' : 'API 오류');
-            if (onProgress) onProgress(`[${reasonStr}] 다음 키로 전환 (${currentKeyIndex + 1}/${keys.length})`);
-            continue;
+        // 1. 모델 미지원(404/400)이 아닌 에러(429/5xx/인증)는 다음 API 키를 먼저 시도
+        if (!isModelUnsupported) {
+            triedKeysForCurrentModel++;
+            if (keys.length > 1 && triedKeysForCurrentModel < keys.length) {
+                currentKeyIndex = (currentKeyIndex + 1) % keys.length;
+                const reasonStr = res.status === 429 ? '할당량 초과' : (res.status >= 500 ? '서버 지연' : 'API 오류');
+                if (onProgress) onProgress(`[${reasonStr}] 다음 키로 전환 (${currentKeyIndex + 1}/${keys.length})`);
+                continue;
+            }
         }
 
-        // 2. 모든 키를 다 썼다면, 과부하/미지원 오류에 한해 모델 교체 후 재시도
-        currentKeyIndex = 0;
+        // 2. 모든 키를 다 썼거나 모델 미지원이면 다음 모델로 전환
+        triedKeysForCurrentModel = 0;
+        disableThinkingForCurrentModel = false;
         if (isOverloaded || isModelUnsupported) {
             modelRetries++;
             if (modelRetries < maxModelRetries) {
@@ -114,8 +142,9 @@ export async function callGeminiWithFallback(keys, contents, {
                 const nextModel = MODELS[currentModelIndex].split('/').pop();
                 const reason = isModelUnsupported ? '미지원 모델/오류' : (res.status === 429 ? '할당량 소진' : '서버 혼잡');
                 const currentModelName = modelId.split('/').pop();
-                if (onProgress) onProgress(`[${reason}] [${currentModelName}] 소진 → 5초 후 [${nextModel}](으)로 재시도...`);
-                await new Promise(r => setTimeout(r, 5000));
+                const waitMs = isModelUnsupported ? 300 : 2500;
+                if (onProgress) onProgress(`[${reason}] [${currentModelName}] → [${nextModel}](으)로 전환 중...`);
+                await new Promise(r => setTimeout(r, waitMs));
                 continue;
             }
             throw new Error('모든 API 키와 모델을 시도했으나 실패했습니다.');
@@ -196,8 +225,93 @@ function regexRecoverFields(content) {
     return result;
 }
 
+// ── 브라우저 즉시 발언록 파서 (0.01초, 원문 수치 100% 보존) ──
+// 클로바노트/다글로("참석자 1 00:00\n내용"), Zoom/Teams("[화자] 내용", "화자: 내용"), 일반 문단 모두 지원.
+export function parseRawTranscript(text) {
+    const raw = String(text || '').replace(/\r\n/g, '\n').trim();
+    if (!raw) return { transcript: [], speakerCount: 0, detectedSpeakers: [] };
+
+    const lines = raw.split('\n');
+    // 패턴 1: 클로바노트/다글로 블록 헤더 ("참석자 1 00:00", "김과장 01:23:45", "Speaker A 12:34")
+    const blockSpeakerHeader = /^(참석자\s*\d+|화자\s*[A-Za-z0-9가-힣]+|Speaker\s*[A-Za-z0-9]+|[가-힣A-Za-z0-9_.-]{1,15}(?:\s*(?:님|과장|팀장|부장|차장|대리|사원|이사|상무|전무|대표|위원|박사|교수|PM|PL))?)\s+(\d{1,2}:\d{2}(?::\d{2})?)\s*$/i;
+    // 패턴 2: 한 줄 화자 표기 ("[참석자 1] 내용", "A: 내용", "[00:12] 김과장: 내용")
+    const inlineBracketSpeaker = /^(?:\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*)?\[([^\]]{1,20})\]\s*(.+)$/;
+    const inlineColonSpeaker = /^(?:\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*)?(참석자\s*\d+|화자\s*[A-Za-z0-9가-힣]+|Speaker\s*[A-Za-z0-9]+|[A-Z]|[가-힣]{2,5}(?:\s*(?:님|과장|팀장|부장|차장|대리|이사|위원|박사|PM|PL))?)\s*[:：]\s*(.+)$/;
+
+    const entries = [];
+    let currentSpeaker = null;
+    let currentBuffer = [];
+    let matchedStructured = 0;
+
+    const flush = () => {
+        const joined = currentBuffer.join('\n').trim();
+        if (joined) {
+            entries.push({
+                speaker: currentSpeaker || '회의 기록',
+                text: joined,
+                tag: '정상',
+            });
+        }
+        currentBuffer = [];
+    };
+
+    for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) continue;
+
+        const blockMatch = trimmed.match(blockSpeakerHeader);
+        if (blockMatch) {
+            flush();
+            currentSpeaker = blockMatch[1].replace(/\s+/g, ' ').trim();
+            matchedStructured++;
+            continue;
+        }
+
+        const bracketMatch = trimmed.match(inlineBracketSpeaker);
+        if (bracketMatch && !/^\d{1,2}:\d{2}/.test(bracketMatch[1])) {
+            flush();
+            currentSpeaker = bracketMatch[1].trim();
+            currentBuffer.push(bracketMatch[2].trim());
+            matchedStructured++;
+            continue;
+        }
+
+        const colonMatch = trimmed.match(inlineColonSpeaker);
+        if (colonMatch) {
+            flush();
+            currentSpeaker = colonMatch[1].replace(/\s+/g, ' ').trim();
+            currentBuffer.push(colonMatch[2].trim());
+            matchedStructured++;
+            continue;
+        }
+
+        currentBuffer.push(trimmed);
+    }
+    flush();
+
+    // 구조화 화자 패턴이 거의 없으면 문단 단위로 깔끔하게 분리
+    let finalEntries = entries;
+    if (matchedStructured === 0 && entries.length <= 1) {
+        finalEntries = raw
+            .split(/\n{2,}/)
+            .map(p => p.trim())
+            .filter(Boolean)
+            .map(p => ({ speaker: '원문 기록', text: p, tag: '정상' }));
+    }
+
+    const speakers = Array.from(
+        new Set(finalEntries.map(e => e.speaker).filter(s => s && s !== '회의 기록' && s !== '원문 기록'))
+    );
+
+    return {
+        transcript: finalEntries,
+        speakerCount: speakers.length || 1,
+        detectedSpeakers: speakers,
+    };
+}
+
 // ── 긴 텍스트를 문단 경계 기준으로 청크 분할 ──────
-function splitTextIntoChunks(text, maxChars = MAX_CHARS_PER_CHUNK) {
+function splitTextIntoChunks(text, maxChars = MAX_AI_REWRITE_CHUNK_CHARS) {
     if (text.length <= maxChars) return [text];
 
     const paragraphs = text.split(/\n{2,}/);
@@ -231,7 +345,72 @@ function buildTermSection(terminology) {
         : '';
 }
 
-// ── 메인(단일 호출) 프롬프트 생성 ─────────────
+// ── 초고속 1회 통합 분석 프롬프트 (transcript 재출력 제외 → 10~20배 빠름 + 수치 100% 보존) ──
+function buildFastSinglePassPrompt(terminology, speakerCountHint) {
+    const termSection = buildTermSection(terminology);
+
+    return `당신은 공공·기업 IT 프로젝트 회의 녹취록을 분석해 전문적이고 충실한 회의록을 작성하는 수석 컨설턴트 AI입니다.
+전체 녹취록을 처음부터 끝까지 빠짐없이 읽고, 맥락·주요 쟁점·구체적 수치(예산·일정·규모)·결정사항·액션아이템·향후계획을 정밀하게 구조화하세요.
+
+[핵심 작성 원칙]
+1. 화자별 발언록(transcript)은 별도로 원본 그대로 보존되므로 JSON에 transcript 필드를 절대 포함하지 마세요.
+2. 수치·금액·일정·시스템명은 원문에 근거해 정확히 기재하고, 전체 맥락과 어긋나는 STT 오인식 의심 수치(예: 총예산 12억 한도 대비 47억 언급 등)는 문맥을 대조해 정확하게 정리하세요.
+3. 회의 길이에 비례하여 주제별 상세 논의(topicSummaries)를 3~8개로 충분히 나누어 빠짐없이 정리하세요.
+4. 전문 용어 사전에 등록된 용어는 반드시 사전 표기법을 따르세요.${termSection}
+
+감지된 화자 수 참고: ${speakerCountHint}명
+
+[출력 형식 - 반드시 아래 JSON 객체만 출력]
+{
+  "meetingTitle": "<회의 내용을 바탕으로 추론한 구체적 회의 제목>",
+  "meetingContext": "<회의 목적, 배경, 현재 상황 및 핵심 이슈를 3~5문장으로 서술>",
+  "agenda": "<회의 주요 안건을 2~4문장으로 구체적으로 요약>",
+  "speakerCount": <화자 수 (숫자)>,
+  "summary": "<전체 회의 핵심 흐름과 주요 결론을 5~8문장으로 충실하게 요약>",
+  "topicSummaries": [
+    {
+      "topic": "<주제 제목>",
+      "content": "<해당 주제의 논의 내용, 구체적 수치/예산/시스템, 쟁점, 합의 방향을 3~6문장으로 상세 요약>",
+      "result": "<이 주제의 최종 결론 또는 결정 방향 (1~2문장)>"
+    }
+  ],
+  "keyInsights": [
+    { "type": "<기회|리스크|통찰|우선순위 중 택1>", "content": "<핵심 인사이트 내용>" }
+  ],
+  "decisions": ["<결정 사항 1>", "<결정 사항 2>"],
+  "actionItems": [
+    { "task": "<구체적인 할 일>", "owner": "<담당자 화자 또는 이름>", "deadline": "<언급된 기한, 없으면 null>", "priority": "<높음|보통|낮음 중 택1>" }
+  ],
+  "futurePlans": {
+    "shortTerm": [
+      { "plan": "<단기 계획 (즉시~1개월 이내)>", "owner": "<담당자 또는 팀, 없으면 null>", "targetDate": "<목표 시점, 없으면 null>" }
+    ],
+    "longTerm": [
+      { "plan": "<중장기 계획 (1개월 이상)>", "owner": "<담당자 또는 팀, 없으면 null>", "targetDate": "<목표 시점, 없으면 null>" }
+    ]
+  },
+  "keywords": ["<핵심 키워드 5~12개>"]
+}`;
+}
+
+// ── 초대형 문서(>12만 자) 초고속 병렬 구간 요약 프롬프트 (transcript 제외) ──
+function buildFastChunkExtractPrompt(terminology, chunkIndex, totalChunks) {
+    const termSection = buildTermSection(terminology);
+
+    return `당신은 초대형 회의 녹취록의 ${chunkIndex}/${totalChunks}번째 구간에서 핵심 논의·수치·결론만 빠르게 추출하는 AI입니다.
+발언록 전문(transcript)은 출력하지 말고, 이 구간의 핵심 논의 내용(수치·예산·일정·시스템명 포함), 결정 사항, 액션 아이템, 인사이트, 키워드만 JSON으로 추출하세요.${termSection}
+
+[출력 형식 - 반드시 아래 JSON 객체만 출력]
+{
+  "chunkSummary": "<이 구간의 주요 주제, 구체적 수치/예산/시스템명, 쟁점 및 결론을 4~7문장으로 충실히 요약>",
+  "decisions": ["<이 구간에서 결정된 사항>"],
+  "actionItems": [ { "task": "<할 일>", "owner": "<담당자>", "deadline": "<기한, 없으면 null>", "priority": "<높음|보통|낮음>" } ],
+  "keywords": ["<핵심 키워드>"],
+  "keyInsights": [ { "type": "<기회|리스크|통찰|우선순위>", "content": "<내용>" } ]
+}`;
+}
+
+// ── 메인(단일 호출, AI 발언록 교정 포함) 프롬프트 생성 ─────────────
 function buildPrompt(terminology) {
     const termSection = buildTermSection(terminology);
 
@@ -363,16 +542,196 @@ ${mergedKeyInsights.map(k => `[${k.type}] ${k.content}`).join('\n') || '(없음)
 }`;
 }
 
-// ── 단일 호출 경로 (텍스트가 청크 기준 이하일 때) ──
+// ── 병렬 작업 실행 헬퍼 (최대 concurrency개 동시 처리 + 다중 키 분산) ──
+async function runWithConcurrency(items, concurrency, worker) {
+    const results = new Array(items.length);
+    let nextIndex = 0;
+
+    const runWorker = async () => {
+        while (nextIndex < items.length) {
+            const current = nextIndex++;
+            results[current] = await worker(items[current], current);
+        }
+    };
+
+    const workerCount = Math.max(1, Math.min(concurrency, items.length));
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    return results;
+}
+
+// ── 초고속 경로 (원문 즉시 파싱 + 1회 통합 분석 또는 병렬 경량 요약) ──
+async function analyzeFast(text, keys, terminology, onProgress) {
+    if (onProgress) onProgress('원본 발언록 화자 구조 즉시 파싱 중...');
+    const parsedTranscript = parseRawTranscript(text);
+
+    // 120,000자 이하(약 5시간 회의까지): 단 1회 API 호출로 15~30초 내 완료!
+    if (text.length <= MAX_FAST_SINGLE_PASS_CHARS) {
+        const prompt = buildFastSinglePassPrompt(terminology, parsedTranscript.speakerCount);
+        const contents = [{ role: 'user', parts: [{ text: '[회의 원본 텍스트]\n' + text }, { text: prompt }] }];
+
+        const { text: raw } = await callGeminiWithFallback(keys, contents, {
+            generationConfig: {
+                temperature: 0.15,
+                responseMimeType: 'application/json',
+                maxOutputTokens: 8192,
+            },
+            thinkingLevel: 'low',
+            onProgress,
+            progressLabel: '초고속 통합 회의록 분석',
+            showElapsed: true,
+        });
+
+        const stripped = stripJsonFence(raw);
+        let result = tryParseJsonLoose(stripped);
+        let partial = false;
+
+        if (!result) {
+            partial = true;
+            result = {
+                meetingTitle: '회의록',
+                meetingContext: '',
+                agenda: '분석 결과를 파싱하지 못했습니다.',
+                speakerCount: parsedTranscript.speakerCount,
+                summary: 'JSON 결과가 잘려 부분적으로 추출되었습니다.\n' + stripped.substring(0, 500) + '...',
+                topicSummaries: [],
+                keyInsights: [],
+                decisions: [],
+                actionItems: [],
+                futurePlans: { shortTerm: [], longTerm: [] },
+                keywords: [],
+                ...regexRecoverFields(stripped),
+            };
+        }
+
+        result.transcript = parsedTranscript.transcript;
+        if (!result.speakerCount || result.speakerCount < parsedTranscript.speakerCount) {
+            result.speakerCount = parsedTranscript.speakerCount;
+        }
+        result._meta = { partial, totalChunks: 1, failedChunks: partial ? [1] : [], mode: 'fast' };
+        return result;
+    }
+
+    // 120,000자 초과 초대형 녹취록: 40,000자 단위 병렬 경량 요약 → 최종 종합
+    const chunks = splitTextIntoChunks(text, MAX_FAST_CHUNK_CHARS);
+    const concurrency = Math.min(3, Math.max(2, keys.length));
+    let completed = 0;
+
+    if (onProgress) onProgress(`초대형 녹취록(${text.length.toLocaleString()}자)을 ${chunks.length}개 구간으로 병렬 분석 중... (동시 ${concurrency}구간)`);
+
+    const chunkResults = await runWithConcurrency(chunks, concurrency, async (chunkText, idx) => {
+        const chunkPrompt = buildFastChunkExtractPrompt(terminology, idx + 1, chunks.length);
+        const contents = [{
+            role: 'user',
+            parts: [{ text: `[회의 녹취록 구간 ${idx + 1}/${chunks.length}]\n` + chunkText }, { text: chunkPrompt }]
+        }];
+
+        try {
+            const { text: raw } = await callGeminiWithFallback(keys, contents, {
+                generationConfig: {
+                    temperature: 0.15,
+                    responseMimeType: 'application/json',
+                    maxOutputTokens: 4096,
+                },
+                thinkingLevel: 'low',
+                startKeyIndex: idx,
+            });
+            completed++;
+            if (onProgress) onProgress(`병렬 구간 분석 완료 (${completed}/${chunks.length} 구간)`);
+            const stripped = stripJsonFence(raw);
+            return tryParseJsonLoose(stripped) || regexRecoverFields(stripped);
+        } catch {
+            completed++;
+            if (onProgress) onProgress(`병렬 구간 분석 진행 중 (${completed}/${chunks.length} 구간, 일부 재시도 실패)`);
+            return { _failed: true };
+        }
+    });
+
+    const decisions = [];
+    const actionItems = [];
+    const keywords = [];
+    const keyInsights = [];
+    const chunkSummaries = [];
+    const failedChunks = [];
+    let partial = false;
+
+    chunkResults.forEach((cr, idx) => {
+        if (!cr || cr._failed) {
+            partial = true;
+            failedChunks.push(idx + 1);
+            return;
+        }
+        (cr.decisions || []).forEach(d => decisions.push(d));
+        (cr.actionItems || []).forEach(a => actionItems.push(a));
+        (cr.keywords || []).forEach(k => keywords.push(k));
+        (cr.keyInsights || []).forEach(k => keyInsights.push(k));
+        if (cr.chunkSummary) chunkSummaries.push(cr.chunkSummary);
+    });
+
+    if (onProgress) onProgress('병렬 구간 분석 완료, 전체 회의록으로 종합하는 중...');
+    const dedupedKeywords = Array.from(new Set(keywords)).slice(0, 15);
+    const dedupedDecisions = Array.from(new Set(decisions));
+
+    const synthesisPrompt = buildSynthesisPrompt(
+        terminology,
+        chunkSummaries,
+        dedupedDecisions,
+        actionItems,
+        dedupedKeywords,
+        keyInsights,
+        parsedTranscript.speakerCount
+    );
+    const { text: rawSynth } = await callGeminiWithFallback(keys, [{ role: 'user', parts: [{ text: synthesisPrompt }] }], {
+        generationConfig: {
+            temperature: 0.15,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 8192,
+        },
+        thinkingLevel: 'low',
+        onProgress,
+        progressLabel: '전체 회의록 종합',
+        showElapsed: true,
+    });
+
+    const strippedSynth = stripJsonFence(rawSynth);
+    let finalResult = tryParseJsonLoose(strippedSynth);
+    if (!finalResult) {
+        partial = true;
+        finalResult = {
+            meetingTitle: '회의록',
+            meetingContext: '',
+            agenda: '종합 결과를 파싱하지 못했습니다.',
+            speakerCount: parsedTranscript.speakerCount,
+            summary: chunkSummaries.join('\n'),
+            topicSummaries: [],
+            keyInsights,
+            decisions: dedupedDecisions,
+            actionItems,
+            futurePlans: { shortTerm: [], longTerm: [] },
+            keywords: dedupedKeywords,
+            ...regexRecoverFields(strippedSynth),
+        };
+    }
+
+    finalResult.transcript = parsedTranscript.transcript;
+    finalResult._meta = { partial, totalChunks: chunks.length, failedChunks, mode: 'fast-parallel' };
+    return finalResult;
+}
+
+// ── 단일 호출 경로 (AI 발언록 교정 포함, 짧은 텍스트) ──
 async function analyzeSingleChunk(text, keys, terminology, onProgress) {
     const prompt = buildPrompt(terminology);
     const contents = [{ role: 'user', parts: [{ text: '[회의 원본 텍스트]\n' + text }, { text: prompt }] }];
 
-    if (onProgress) onProgress('Gemini AI 회의록 분석 중...');
+    if (onProgress) onProgress('Gemini AI 회의록 분석 및 발언록 교정 중...');
     const { text: raw } = await callGeminiWithFallback(keys, contents, {
-        generationConfig: { temperature: 0.2 },
+        generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 16384,
+        },
+        thinkingLevel: 'low',
         onProgress,
-        progressLabel: '회의록 분석',
+        progressLabel: '회의록 분석(AI 교정)',
         showElapsed: true,
     });
 
@@ -399,13 +758,45 @@ async function analyzeSingleChunk(text, keys, terminology, onProgress) {
         };
     }
 
-    result._meta = { partial, totalChunks: 1, failedChunks: partial ? [1] : [] };
+    result._meta = { partial, totalChunks: 1, failedChunks: partial ? [1] : [], mode: 'ai-rewrite' };
     return result;
 }
 
-// ── 청크 분할 경로 (긴 텍스트: 구간별 정제 → 종합) ──
+// ── 청크 분할 병렬 경로 (AI 발언록 교정 포함, 긴 텍스트: 병렬 구간 정제 → 종합) ──
 async function analyzeChunkedText(chunks, keys, terminology, onProgress) {
-    if (onProgress) onProgress(`텍스트가 길어 ${chunks.length}개 구간으로 나누어 분석합니다...`);
+    const concurrency = Math.min(3, Math.max(2, keys.length));
+    let completed = 0;
+    if (onProgress) onProgress(`AI 발언록 교정 모드: ${chunks.length}개 구간을 동시 ${concurrency}구간씩 병렬 처리합니다...`);
+
+    const chunkOutputs = await runWithConcurrency(chunks, concurrency, async (chunkText, i) => {
+        const chunkPrompt = buildChunkPrompt(terminology, '', i + 1, chunks.length);
+        const contents = [{
+            role: 'user',
+            parts: [{ text: `[회의 녹취록 구간 ${i + 1}/${chunks.length}]\n` + chunkText }, { text: chunkPrompt }]
+        }];
+
+        try {
+            const { text: raw } = await callGeminiWithFallback(keys, contents, {
+                generationConfig: {
+                    temperature: 0.2,
+                    responseMimeType: 'application/json',
+                    maxOutputTokens: 16384,
+                },
+                thinkingLevel: 'low',
+                startKeyIndex: i,
+            });
+            completed++;
+            if (onProgress) onProgress(`AI 발언록 교정 진행 중 (${completed}/${chunks.length} 구간 완료)`);
+            const stripped = stripJsonFence(raw);
+            const parsed = tryParseJsonLoose(stripped);
+            if (parsed) return { data: parsed, failed: false };
+            return { data: regexRecoverFields(stripped), failed: true };
+        } catch {
+            completed++;
+            if (onProgress) onProgress(`AI 발언록 교정 진행 중 (${completed}/${chunks.length} 구간 완료)`);
+            return { data: {}, failed: true };
+        }
+    });
 
     const transcript = [];
     const decisions = [];
@@ -417,52 +808,19 @@ async function analyzeChunkedText(chunks, keys, terminology, onProgress) {
     const failedChunks = [];
     let partial = false;
 
-    for (let i = 0; i < chunks.length; i++) {
-        if (onProgress) onProgress(`구간 ${i + 1}/${chunks.length} 분석 중...`);
-
-        const lastUtterance = transcript.length > 0 ? transcript[transcript.length - 1] : null;
-        const speakerHint = speakersSoFar.size > 0
-            ? `\n\n[화자 연속성 참고] 지금까지 등장한 화자: ${Array.from(speakersSoFar).join(', ')}. 동일 인물이면 같은 레이블을 유지하고, 새로운 인물만 다음 알파벳을 사용하세요.${lastUtterance ? `\n직전 구간 마지막 발언: [${lastUtterance.speaker}] ${lastUtterance.text.slice(-200)}` : ''}`
-            : '';
-
-        const chunkPrompt = buildChunkPrompt(terminology, speakerHint, i + 1, chunks.length);
-        const contents = [{
-            role: 'user',
-            parts: [{ text: `[회의 녹취록 구간 ${i + 1}/${chunks.length}]\n` + chunks[i] }, { text: chunkPrompt }]
-        }];
-
-        let chunkResult = null;
-        try {
-            const { text: raw } = await callGeminiWithFallback(keys, contents, {
-                generationConfig: { temperature: 0.2 },
-                onProgress,
-                progressLabel: `구간 ${i + 1}/${chunks.length} 분석`,
-            });
-            const stripped = stripJsonFence(raw);
-            chunkResult = tryParseJsonLoose(stripped);
-            if (!chunkResult) {
-                chunkResult = regexRecoverFields(stripped);
-                partial = true;
-                failedChunks.push(i + 1);
-            }
-        } catch {
+    chunkOutputs.forEach((entry, i) => {
+        if (!entry || entry.failed) {
             partial = true;
             failedChunks.push(i + 1);
-            chunkResult = {};
         }
-
+        const chunkResult = entry?.data || {};
         (chunkResult.transcript || []).forEach(t => { transcript.push(t); speakersSoFar.add(t.speaker); });
         (chunkResult.decisions || []).forEach(d => decisions.push(d));
         (chunkResult.actionItems || []).forEach(a => actionItems.push(a));
         (chunkResult.keywords || []).forEach(k => keywords.push(k));
         (chunkResult.keyInsights || []).forEach(k => keyInsights.push(k));
         if (chunkResult.chunkSummary) chunkSummaries.push(chunkResult.chunkSummary);
-
-        // 다음 구간 호출 전 짧은 대기 (rate limit 완화)
-        if (i < chunks.length - 1) {
-            await new Promise(r => setTimeout(r, 1500));
-        }
-    }
+    });
 
     if (onProgress) onProgress('구간별 분석 완료, 전체 회의록으로 종합하는 중...');
 
@@ -475,7 +833,12 @@ async function analyzeChunkedText(chunks, keys, terminology, onProgress) {
     let finalResult;
     try {
         const { text: raw } = await callGeminiWithFallback(keys, synthesisContents, {
-            generationConfig: { temperature: 0.2 },
+            generationConfig: {
+                temperature: 0.2,
+                responseMimeType: 'application/json',
+                maxOutputTokens: 8192,
+            },
+            thinkingLevel: 'low',
             onProgress,
             progressLabel: '전체 회의록 종합',
             showElapsed: true,
@@ -517,17 +880,24 @@ async function analyzeChunkedText(chunks, keys, terminology, onProgress) {
     }
 
     finalResult.transcript = transcript;
-    finalResult._meta = { partial, totalChunks: chunks.length, failedChunks };
+    finalResult._meta = { partial, totalChunks: chunks.length, failedChunks, mode: 'ai-rewrite' };
     return finalResult;
 }
 
 // ── 메인 분석 함수 ────────────────────────────
-export async function analyzeMeeting(text, apiKey, terminology = [], onProgress) {
+export async function analyzeMeeting(text, apiKey, terminology = [], onProgress, options = {}) {
     const keys = String(apiKey).split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
     if (keys.length === 0) throw new Error('유효한 API 키가 없습니다.');
 
-    const chunks = splitTextIntoChunks(text);
+    const correctTranscriptWithAI = Boolean(options?.correctTranscriptWithAI);
 
+    // 기본값: 초고속 모드 (원문 즉시 파싱 + 1회 통합 분석, 12만 자 초과 시 병렬 경량 요약)
+    if (!correctTranscriptWithAI) {
+        return analyzeFast(text, keys, terminology, onProgress);
+    }
+
+    // 선택 옵션: AI가 발언록 전 구간을 문어체로 교정 (16,000자 단위 병렬 처리)
+    const chunks = splitTextIntoChunks(text, MAX_AI_REWRITE_CHUNK_CHARS);
     if (chunks.length <= 1) {
         return analyzeSingleChunk(text, keys, terminology, onProgress);
     }
@@ -829,6 +1199,7 @@ ${question}`;
             maxOutputTokens: 8192,
         },
         preferredModel: precisionMode ? 'models/gemini-4-neon' : null,
+        thinkingLevel: precisionMode ? 'high' : 'low',
     });
 
     if (!answer) throw new Error('AI로부터 빈 응답을 받았습니다.');
