@@ -87,7 +87,7 @@ const downloadTextFile = (text, fileName, type = 'text/plain;charset=utf-8') => 
     URL.revokeObjectURL(url);
 };
 
-export default function SSOTValidatorView({ apiKey, llmProvider, omniRouteModel }) {
+export default function SSOTValidatorView({ apiKey }) {
     // ── 마스터 데이터 상태 (LocalStorage 영속화) ──────────────────────
     const [ssotData, setSsotData] = useState(() => loadSSOTData());
     const [isConfigExpanded, setIsConfigExpanded] = useState(false); // 마스터 설정창 접기/펼치기

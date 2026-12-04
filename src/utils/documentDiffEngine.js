@@ -521,7 +521,7 @@ export async function exportDiffToExcel(diffResult) {
 /**
  * Gemini 또는 LLM을 통해 변경점에 대한 고차원 요약 브리핑 생성
  */
-export async function generateAiDiffSummary(diffResult, apiKey, llmProvider = 'gemini', omniRouteModel = 'auto') {
+export async function generateAiDiffSummary(diffResult, apiKey) {
     if (!apiKey) {
         return null;
     }
@@ -553,28 +553,6 @@ ${sampleChanges}
 4. 마크다운 형식으로 작성`;
 
     try {
-        if (llmProvider === 'omniroute') {
-            const res = await fetch('https://api.omniroute.ai/v1/chat/completions', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${String(apiKey || '').split(',')[0]?.trim()}`
-                },
-                body: JSON.stringify({
-                    model: omniRouteModel === 'auto' ? DEFAULT_GEMINI_MODEL : omniRouteModel,
-                    messages: [{ role: 'user', content: prompt }],
-                    temperature: 0.2
-                })
-            });
-
-            if (!res.ok) {
-                console.warn('AI Diff Summary API 호출 실패:', res.statusText);
-                return null;
-            }
-            const data = await res.json();
-            return (data?.choices?.[0]?.message?.content || '').trim() || null;
-        }
-
         const { data } = await callGeminiWithFallback({
             apiKey,
             modelId: DEFAULT_GEMINI_MODEL,

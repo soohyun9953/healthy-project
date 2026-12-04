@@ -12,7 +12,7 @@ import { detect_style_inconsistency } from '../utils/styleConsistency';
 
 let batchIdCounter = 0;
 
-function TypoValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto' }) {
+function TypoValidator({ apiKey }) {
   const [proofreadMode, setProofreadMode] = useState('typo'); // 'typo' | 'ai_humanize'
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisStage, setAnalysisStage] = useState(0); // 1: 추출, 2: 심층분석
@@ -106,15 +106,13 @@ function TypoValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto'
     const styleIssues = isAiHumanize ? [] : detect_style_inconsistency(artifact);
 
     try {
-      if (llmProvider === 'omniroute' || (apiKey && apiKey.match(/^(AIza|AQ\.)/))) {
+      if (apiKey && apiKey.match(/^(AIza|AQ\.)/)) {
         const result = await analyzeDocumentsWithLLM(
           '', artifact, inspectionScope, apiKey, glossary,
           onProgress,
           'auto',
           false,
           "",
-          llmProvider,
-          omniRouteModel,
           effectiveDict,
           mode
         );
@@ -136,7 +134,7 @@ function TypoValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto'
       }
 
       if (isAiHumanize) {
-        throw new Error('AI 작성투 탐지 & 인간화 추천 기능은 Gemini API Key 또는 OmniRoute LLM 연결이 필요합니다. 우측 상단 [설정]에서 API 키를 등록해 주세요.');
+        throw new Error('AI 작성투 탐지 & 인간화 추천 기능은 Gemini API Key가 필요합니다. 우측 상단 [설정]에서 API 키를 등록해 주세요.');
       }
 
       // API Key가 등록되지 않은 경우: 사전 기반 전수 검출 결과 우선 반환 (맞춤법 모드)
@@ -177,7 +175,7 @@ function TypoValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto'
         mode
       };
     }
-  }, [apiKey, llmProvider, omniRouteModel, customDict, proofreadMode]);
+  }, [apiKey, customDict, proofreadMode]);
 
   const handleAnalyze = useCallback(async (ignoredGuideline, artifact, inspectionScope, glossary, artifactFileName) => {
     lastParams.current = { artifact, inspectionScope, glossary, artifactFileName, mode: proofreadMode };
@@ -386,7 +384,7 @@ function TypoValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto'
 
       {/* ── 본문 영역: 문서 버전 비교 (Diff) vs 일반 맞춤법/인간화 모드 ────────────────── */}
       {proofreadMode === 'diff' ? (
-        <DocumentCompareTab apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} />
+        <DocumentCompareTab apiKey={apiKey} />
       ) : (
         <div style={{ display: 'flex', flex: 1, width: '100%', gap: '24px', minHeight: 0, overflow: 'hidden' }}>
           <InputSection onAnalyze={handleAnalyze} isAnalyzing={isAnalyzing} isTypoMode={true} onReset={handleReset} />

@@ -46,7 +46,7 @@ import {
 import { loadDesignTokens } from '../utils/designTokens';
 import { loadSSOTData } from '../utils/ssotValidator';
 
-export default function BatchAutomationView({ apiKey, llmProvider, omniRouteModel }) {
+export default function BatchAutomationView({ apiKey }) {
     // ── 큐 상태 ──────────────────────────────────────────────────────
     const [queueItems, setQueueItems] = useState([]);
     const [concurrency, setConcurrency] = useState(2);
@@ -100,7 +100,7 @@ export default function BatchAutomationView({ apiKey, llmProvider, omniRouteMode
         runnerRef.current = new BatchQueueRunner({
             concurrency,
             apiKey: hasValidKey ? apiKey : '',
-            modelId: (omniRouteModel && omniRouteModel.startsWith('gemini-')) ? omniRouteModel : DEFAULT_GEMINI_MODEL,
+            modelId: DEFAULT_GEMINI_MODEL,
             masterData,
             useAiCheck,
             useRagContext,
@@ -115,7 +115,7 @@ export default function BatchAutomationView({ apiKey, llmProvider, omniRouteMode
                 showToast(`모든 배치 검수 작업이 완료되었습니다! (총 ${items.length}개 파일)`);
             }
         });
-    }, [concurrency, apiKey, omniRouteModel, useAiCheck, useRagContext]);
+    }, [concurrency, apiKey, useAiCheck, useRagContext]);
 
     // ── 3. 파일 드롭 및 추가 ────────────────────────────────────────
     const handleFilesAdded = (files) => {

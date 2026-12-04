@@ -10,7 +10,7 @@ import PptExcelMappingTab from './PptExcelMappingTab.jsx';
 import PptBatchEditTab from './PptBatchEditTab.jsx';
 import PptTocGeneratorTab from './PptTocGeneratorTab.jsx';
 
-export default function PptGenerator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto' }) {
+export default function PptGenerator({ apiKey }) {
     const [activeTab, setActiveTab] = useState('batch_edit'); // 'batch_edit' as default
     const [errorMsg, setErrorMsg] = useState(null);
     const [successMsg, setSuccessMsg] = useState(null);
@@ -210,7 +210,7 @@ export default function PptGenerator({ apiKey, llmProvider = 'gemini', omniRoute
                     </div>
                 ) : activeTab === 'hwp_to_hwpx' ? (
                     <div className="animate-fade-in">
-                        <HwpxConverter apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} />
+                        <HwpxConverter apiKey={apiKey} />
                     </div>
                 ) : activeTab === 'md_to_docx' ? (
                     <div className="animate-fade-in">

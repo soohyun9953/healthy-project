@@ -30,7 +30,7 @@ import {
 } from '../utils/hwpToHwpxConverter.js';
 import HwpxGenerator from './HwpxGenerator.jsx';
 
-export default function HwpxConverter({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto' }) {
+export default function HwpxConverter({ apiKey }) {
   // 메인 모드 선택 ('convert' : HWP 일괄 변환 | 'ai_report' : AI 표준보고서 생성)
   const [activeSubMode, setActiveSubMode] = useState('convert');
 
@@ -928,7 +928,7 @@ export default function HwpxConverter({ apiKey, llmProvider = 'gemini', omniRout
 
       {/* 모드 2: AI 표준 HWPX 보고서 자동 생성기 */}
       {activeSubMode === 'ai_report' && (
-        <HwpxGenerator apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} />
+        <HwpxGenerator apiKey={apiKey} />
       )}
 
     </div>

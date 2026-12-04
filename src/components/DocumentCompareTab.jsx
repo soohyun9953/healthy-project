@@ -33,7 +33,7 @@ function getFormatIcon(ext) {
   return <FileText size={24} color="#3b82f6" />;
 }
 
-export default function DocumentCompareTab({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto' }) {
+export default function DocumentCompareTab({ apiKey }) {
   // 파일 A (기준/원본) & 파일 B (비교/수정본) 상태
   const [fileA, setFileA] = useState(null);
   const [docDataA, setDocDataA] = useState(null);
@@ -130,7 +130,7 @@ export default function DocumentCompareTab({ apiKey, llmProvider = 'gemini', omn
       if (enableAiSummary && apiKey && result.changes.length > 0) {
         setCompareStage('Gemini AI가 주요 변경 내역 요약 브리핑 리포트를 생성하는 중...');
         try {
-          const summary = await generateAiDiffSummary(result, apiKey, llmProvider, omniRouteModel);
+          const summary = await generateAiDiffSummary(result, apiKey);
           setAiSummary(summary);
         } catch (aiErr) {
           console.warn('AI 요약 생성 생략:', aiErr);

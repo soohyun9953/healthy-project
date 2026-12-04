@@ -5,7 +5,7 @@ import ResultDashboard from './ResultDashboard';
 import { analyzeDocumentsWithLLM } from '../llmAnalyzer';
 import { getRagContext } from '../utils/ragService';
 
-function DocumentValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto' }) {
+function DocumentValidator({ apiKey }) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisStage, setAnalysisStage] = useState(0); // 1: 추출, 2: 심층분석
   const [retryStatus, setRetryStatus] = useState(null); // API 재시도 상태 메시지
@@ -26,7 +26,7 @@ function DocumentValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'a
     setAnalysisStage(2); // 2단계: 의미론적 심층 분석 시작
 
     try {
-      if (llmProvider === 'omniroute' || (apiKey && apiKey.match(/^(AIza|AQ\.)/))) {
+      if (apiKey && apiKey.match(/^(AIza|AQ\.)/)) {
         let ragContext = "";
         if (useRag) {
           if (setRetryStatus) setRetryStatus("RAG 지식베이스 검색 중...");
@@ -40,9 +40,7 @@ function DocumentValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'a
           (status) => setRetryStatus(status),
           'auto',
           false,
-          ragContext,
-          llmProvider,
-          omniRouteModel
+          ragContext
         );
         setResultData({ ...result, artifactFileName });
       } else {
@@ -64,7 +62,7 @@ function DocumentValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'a
         setAnalysisStage(0);
         setRetryStatus(null);
     }
-  }, [apiKey, llmProvider]);
+  }, [apiKey]);
 
   const handleRetry = () => {
     if (lastParams.current) {

@@ -3,9 +3,9 @@ import { processFile } from './fileExtractor.js';
 import { FALLBACK_MODELS } from './geminiModels.js';
 
 /**
- * 지정된 LLM API 엔진(Gemini, OmniRoute)을 호출하여 HWPX 템플릿의 문단을 소스 문서들의 내용에 맞게 치환할 텍스트 맵을 생성합니다.
+ * Gemini API를 호출하여 HWPX 템플릿의 문단을 소스 문서들의 내용에 맞게 치환할 텍스트 맵을 생성합니다.
  */
-export async function generateHwpxReportWithLLM(paragraphs, materialsText, apiKey, instruction = '', selectedModel = 'auto', llmProvider = 'gemini', omniRouteModel = 'auto', onProgress) {
+export async function generateHwpxReportWithLLM(paragraphs, materialsText, apiKey, instruction = '', selectedModel = 'auto', onProgress) {
     if (onProgress) onProgress("AI 보고서 생성 프롬프트 조립 중...");
 
     const systemPrompt = `[시스템 역할]
@@ -59,49 +59,25 @@ ${paragraphsJson}
     let currentKeyIndex = 0;
 
     const fetchWithRetry = async (maxModelRetries = FALLBACK_MODELS.length) => {
-        let apiURL = '';
-        let headers = { 'Content-Type': 'application/json' };
-        let reqBody = {};
-        
-        if (llmProvider === 'omniroute') {
-            // OmniRoute 로컬 프록시 호출
-            const modelName = omniRouteModel === 'auto' ? 'auto' : omniRouteModel;
-            apiURL = 'http://localhost:20128/v1/chat/completions';
-            if (onProgress) onProgress(`OmniRoute 호출 중... (모델: ${modelName})`);
-            
-            const omniKey = localStorage.getItem('omniroute_api_key') || 'omniroute';
-            headers['Authorization'] = `Bearer ${omniKey}`;
-            
-            reqBody = {
-                model: modelName,
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: userInput }
-                ],
-                temperature: 0.2,
-                response_format: { type: "json_object" }
-            };
-        } else {
-            // 구글 Gemini API 직접 호출
-            const keys = String(apiKey).split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
-            if (keys.length === 0) {
-                throw new Error("유효한 Gemini API 키가 제공되지 않았습니다. [설정] 메뉴에서 API 키를 등록해 주세요.");
-            }
-            
-            const modelToUse = FALLBACK_MODELS[currentModelIndex] || FALLBACK_MODELS[0];
-            const keyToUse = keys[currentKeyIndex];
-            
-            if (onProgress) onProgress(`Gemini API 호출 중... (모델: ${modelToUse.split('/').pop()})`);
-            
-            apiURL = `https://generativelanguage.googleapis.com/v1beta/${modelToUse}:generateContent`;
-            headers['x-goog-api-key'] = keyToUse;
-            reqBody = {
-                contents: [{ parts: [{ text: userInput }] }],
-                generationConfig: {
-                    responseMimeType: "application/json"
-                }
-            };
+        const headers = { 'Content-Type': 'application/json' };
+        const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
+        if (keys.length === 0) {
+            throw new Error("유효한 Gemini API 키가 제공되지 않았습니다. [설정] 메뉴에서 API 키를 등록해 주세요.");
         }
+
+        const modelToUse = FALLBACK_MODELS[currentModelIndex] || FALLBACK_MODELS[0];
+        const keyToUse = keys[currentKeyIndex];
+
+        if (onProgress) onProgress(`Gemini API 호출 중... (모델: ${modelToUse.split('/').pop()})`);
+
+        const apiURL = `https://generativelanguage.googleapis.com/v1beta/${modelToUse}:generateContent`;
+        headers['x-goog-api-key'] = keyToUse;
+        const reqBody = {
+            contents: [{ parts: [{ text: userInput }] }],
+            generationConfig: {
+                responseMimeType: "application/json"
+            }
+        };
 
         try {
             const response = await fetch(apiURL, {
@@ -116,13 +92,7 @@ ${paragraphsJson}
             }
 
             const resJson = await response.json();
-            let textResponse = '';
-            
-            if (llmProvider === 'omniroute') {
-                textResponse = resJson.choices?.[0]?.message?.content;
-            } else {
-                textResponse = resJson.candidates?.[0]?.content?.parts?.[0]?.text;
-            }
+            const textResponse = resJson.candidates?.[0]?.content?.parts?.[0]?.text;
             
             if (!textResponse) throw new Error("API 응답에 텍스트 데이터가 포함되어 있지 않습니다.");
 
@@ -131,7 +101,7 @@ ${paragraphsJson}
             try {
                 const cleanText = textResponse.replace(/^```json\s*|```\s*$/g, '').trim();
                 parsedMap = JSON.parse(cleanText);
-            } catch (jsonErr) {
+            } catch {
                 console.error("JSON 파싱 에러:", textResponse);
                 throw new Error("AI가 보고서 작성에 필요한 유효한 JSON 형식의 데이터 생성에 실패했습니다.");
             }
@@ -140,25 +110,20 @@ ${paragraphsJson}
 
         } catch (error) {
             console.warn(`호출 실패:`, error.message);
-            
-            if (llmProvider === 'gemini') {
-                const keys = String(apiKey).split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
-                if (keys.length > 1 && currentKeyIndex < keys.length - 1) {
-                    currentKeyIndex++;
-                    if (onProgress) onProgress(`보조 API 키로 전환하여 재시도 중...`);
-                    return fetchWithRetry(maxModelRetries);
-                } else {
-                    currentKeyIndex = 0;
-                    if (maxModelRetries > 1) {
-                        currentModelIndex = (currentModelIndex + 1) % FALLBACK_MODELS.length;
-                        if (onProgress) onProgress(`대체 AI 모델로 전환하여 재시도 중...`);
-                        return fetchWithRetry(maxModelRetries - 1);
-                    } else {
-                        throw new Error(`AI 호출 및 폴백에 최종 실패했습니다: ${error.message}`);
-                    }
-                }
+
+            if (keys.length > 1 && currentKeyIndex < keys.length - 1) {
+                currentKeyIndex++;
+                if (onProgress) onProgress(`보조 API 키로 전환하여 재시도 중...`);
+                return fetchWithRetry(maxModelRetries);
             } else {
-                throw error;
+                currentKeyIndex = 0;
+                if (maxModelRetries > 1) {
+                    currentModelIndex = (currentModelIndex + 1) % FALLBACK_MODELS.length;
+                    if (onProgress) onProgress(`대체 AI 모델로 전환하여 재시도 중...`);
+                    return fetchWithRetry(maxModelRetries - 1);
+                } else {
+                    throw new Error(`AI 호출 및 폴백에 최종 실패했습니다: ${error.message}`);
+                }
             }
         }
     };
@@ -169,7 +134,7 @@ ${paragraphsJson}
 /**
  * HWPX 샘플 템플릿과 참고 자료를 활용하여 완성된 HWPX 보고서를 조립합니다.
  */
-export async function generateReportFromTemplate(hwpxTemplateFile, dataFiles, apiKey, instruction = '', llmProvider = 'gemini', omniRouteModel = 'auto', onProgress) {
+export async function generateReportFromTemplate(hwpxTemplateFile, dataFiles, apiKey, instruction = '', onProgress) {
     if (!hwpxTemplateFile) throw new Error('HWPX 템플릿 양식 파일이 없습니다.');
     if (!dataFiles || dataFiles.length === 0) throw new Error('보고서에 반영할 참고 자료 파일이 없습니다.');
 
@@ -239,8 +204,6 @@ export async function generateReportFromTemplate(hwpxTemplateFile, dataFiles, ap
         apiKey,
         instruction,
         'auto',
-        llmProvider,
-        omniRouteModel,
         onProgress
     );
 

@@ -391,7 +391,7 @@ const splitSlidesMapIntoChunks = (slides_text_map, maxChunkSize = MAX_CHARS_PER_
 };
 
 // Gemini API를 직접 호출하여 문맥적인 오탈자 및 맞춤법을 진단받는 비동기 함수 (청크 1개분)
-const call_gemini_ai_typos_chunk = async (file_name, slides_text_map, key, llmProvider = 'gemini', omniRouteModel = 'auto') => {
+const call_gemini_ai_typos_chunk = async (file_name, slides_text_map, api_key) => {
   let document_content = '';
   Object.keys(slides_text_map).forEach(slide_num => {
     document_content += `[Slide ${slide_num}]\n${slides_text_map[slide_num].join('\n')}\n\n`;
@@ -434,53 +434,15 @@ const call_gemini_ai_typos_chunk = async (file_name, slides_text_map, key, llmPr
 [검토할 슬라이드 텍스트]
 ${document_content}`;
 
-  let res_json;
-  let text_response = '';
-  if (llmProvider === 'omniroute') {
-    const omni_key = localStorage.getItem('omniroute_api_key') || '';
-    const gemini_key = (localStorage.getItem('gemini_api_key') || '').split(',')[0]?.trim();
-    const auth_bearer = omni_key || gemini_key || 'omniroute';
-
-    const headers = {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${auth_bearer}`
-    };
-    if (gemini_key) {
-      headers['x-goog-api-key'] = gemini_key;
-      headers['x-api-key'] = gemini_key;
+  const { data: res_json } = await callGeminiWithFallback({
+    apiKey: api_key,
+    modelId: DEFAULT_GEMINI_MODEL,
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: {
+      responseMimeType: 'application/json'
     }
-
-    const response = await fetch(`http://localhost:20128/v1/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: omniRouteModel || 'auto',
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.1,
-        max_tokens: 8192,
-        response_format: { type: 'json_object' }
-      })
-    });
-
-    if (!response.ok) {
-      const err_text = await response.text();
-      throw new Error(`AI API 호출 실패: ${err_text}`);
-    }
-
-    res_json = await response.json();
-    text_response = res_json.choices[0].message.content;
-  } else {
-    const { data } = await callGeminiWithFallback({
-      apiKey: key,
-      modelId: DEFAULT_GEMINI_MODEL,
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        responseMimeType: 'application/json'
-      }
-    });
-    res_json = data;
-    text_response = res_json.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
-  }
+  });
+  const text_response = res_json.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
   
   try {
     return JSON.parse(text_response.trim()).map(item => ({
@@ -500,25 +462,21 @@ ${document_content}`;
 };
 
 // Gemini API를 직접 호출하여 문맥적인 오탈자 및 맞춤법을 진단받는 비동기 함수 (대용량 문서 청크 분할 처리)
-const call_gemini_ai_typos = async (file_name, slides_text_map, api_key, llmProvider = 'gemini', omniRouteModel = 'auto') => {
-  let key = '';
-  if (llmProvider === 'gemini') {
-    const keys = String(api_key).split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
-    if (keys.length === 0) {
-      throw new Error('유효한 Gemini API 키가 없습니다. 설정 탭에서 API 키를 등록해 주세요.');
-    }
-    key = keys[0];
+const call_gemini_ai_typos = async (file_name, slides_text_map, api_key) => {
+  const keys = String(api_key || '').split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
+  if (keys.length === 0) {
+    throw new Error('유효한 Gemini API 키가 없습니다. 설정 탭에서 API 키를 등록해 주세요.');
   }
 
   const chunks = splitSlidesMapIntoChunks(slides_text_map);
   if (chunks.length <= 1) {
-    return call_gemini_ai_typos_chunk(file_name, slides_text_map, key, llmProvider, omniRouteModel);
+    return call_gemini_ai_typos_chunk(file_name, slides_text_map, api_key);
   }
 
   const allResults = [];
   for (let i = 0; i < chunks.length; i++) {
     if (i > 0) await new Promise(resolve => setTimeout(resolve, 1500));
-    const chunkResults = await call_gemini_ai_typos_chunk(file_name, chunks[i], key, llmProvider, omniRouteModel);
+    const chunkResults = await call_gemini_ai_typos_chunk(file_name, chunks[i], api_key);
     allResults.push(...chunkResults);
   }
   return allResults;
@@ -575,7 +533,7 @@ const call_external_spell_check = async (file_name, slides_text_map, api_url) =>
   return results;
 };
 
-export default function PptValidator({ apiKey, llmProvider = 'gemini', omniRouteModel = 'auto' }) {
+export default function PptValidator({ apiKey }) {
   const [pptFiles, setPptFiles] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isValidated, setIsValidated] = useState(false);
@@ -2559,9 +2517,9 @@ export default function PptValidator({ apiKey, llmProvider = 'gemini', omniRoute
         }
         }
 
-        if (check_ai_typos && (apiKey || llmProvider === 'omniroute')) {
+        if (check_ai_typos && apiKey) {
           try {
-            const aiTypos = await call_gemini_ai_typos(file.name, slides_text_map, apiKey, llmProvider, omniRouteModel);
+            const aiTypos = await call_gemini_ai_typos(file.name, slides_text_map, apiKey);
             aiTypos.forEach(t => {
               allTypos.push(t);
               fileTyposCount++;

@@ -204,133 +204,6 @@ function mergeResults(res1, res2, isTypoMode, partNumber = 2) {
     return merged;
 }
 
-async function analyze_with_omniroute(prompt, model = 'auto', onProgress, systemPrompt = '', userInputData = '', raw_artifact_text = '') {
-    const candidate_models = (model && model !== 'auto') 
-        ? [model] 
-        : ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gpt-4o-mini'];
-
-    let last_error = null;
-    let best_result = null;
-
-    // 저장된 Gemini API 키 또는 OmniRoute 키 추출 (게이트웨이 대행용)
-    const gemini_key = (localStorage.getItem('gemini_api_key') || '').split(',')[0]?.trim();
-    const omni_key = localStorage.getItem('omniroute_api_key') || '';
-    const auth_bearer = omni_key || gemini_key || 'omniroute';
-
-    const effective_system_prompt = systemPrompt || `당신은 대한민국 최고 수준의 IT 공공 프로젝트 감리위원이자 전문 문서 검수 에이전트입니다.
-반드시 모든 분석 결과, 사유, 교정 제안을 100% 순수 한국어로 작성하고, 유효한 JSON 객체 형식만 출력하십시오.
-오탈자, 띄어쓰기 결함, 표현 오류를 발견하면 무조건 'typos' 배열에 { "page": "위치", "originalText": "원문", "correction": "수정안", "errorType": "사유" } 형태로 담아야 합니다.`;
-
-    const effective_user_content = userInputData || prompt;
-
-    for (let i = 0; i < candidate_models.length; i++) {
-        const target_model = candidate_models[i];
-        if (onProgress) onProgress(`OmniRoute (${target_model}) 분석 시도 중... (${i + 1}/${candidate_models.length})`);
-
-        const base_urls = ['http://127.0.0.1:20128/v1/chat/completions', 'http://localhost:20128/v1/chat/completions'];
-        let response = null;
-        let fetch_err = null;
-
-        const headers = {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${auth_bearer}`
-        };
-        if (gemini_key) {
-            headers['x-goog-api-key'] = gemini_key;
-            headers['x-api-key'] = gemini_key;
-        }
-
-        for (const url of base_urls) {
-            try {
-                response = await fetch(url, {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify({
-                        model: target_model,
-                        messages: [
-                            { role: 'system', content: effective_system_prompt },
-                            { role: 'user', content: effective_user_content }
-                        ],
-                        temperature: 0.1,
-                        max_tokens: 8192,
-                        stream: false,
-                        response_format: { type: "json_object" }
-                    })
-                });
-                if (response.ok || response.status < 500) break;
-            } catch (e) {
-                fetch_err = e;
-            }
-        }
-
-        if (!response) {
-            console.warn(`OmniRoute connection failed to both 127.0.0.1 and localhost:`, fetch_err);
-            last_error = fetch_err || new Error('OmniRoute 서버(localhost:20128)에 연결할 수 없습니다. 터미널에서 [omniroute] 명령어로 서버를 시작해 주세요.');
-            // 이미 성공한 결과가 있으면 추가 시도 없이 반환
-            if (best_result) return best_result;
-            continue;
-        }
-
-        try {
-            if (!response.ok) {
-                const err_text = await response.text().catch(() => '');
-                console.warn(`OmniRoute model [${target_model}] failed with HTTP ${response.status}: ${err_text.substring(0, 100)}`);
-                
-                let err_msg = err_text;
-                try {
-                    const parsed_err = JSON.parse(err_text);
-                    err_msg = parsed_err.error?.message || err_text;
-                } catch (_) {}
-
-                last_error = new Error(err_msg || `HTTP Error ${response.status}`);
-                // 이미 성공한 결과가 있으면 추가 시도 없이 반환
-                if (best_result) return best_result;
-                continue;
-            }
-
-            const response_text = await response.text();
-            let raw_text = '{}';
-
-            try {
-                const data = JSON.parse(response_text);
-                raw_text = data?.choices?.[0]?.message?.content || data?.content || '{}';
-            } catch (_json_err) {
-                const sse_lines = response_text.split('\n').filter(l => l.trim().startsWith('data:'));
-                const collected = [];
-                for (const line of sse_lines) {
-                    const chunk_str = line.replace(/^data:\s*/, '').trim();
-                    if (!chunk_str || chunk_str === '[DONE]') continue;
-                    try {
-                        const chunk = JSON.parse(chunk_str);
-                        const delta = chunk?.choices?.[0]?.delta?.content || chunk?.choices?.[0]?.message?.content || '';
-                        if (delta) collected.push(delta);
-                    } catch (_) {}
-                }
-                if (collected.length > 0) raw_text = collected.join('');
-                else raw_text = response_text;
-            }
-
-            const parsed_res = parse_and_normalize_response(raw_text, raw_artifact_text);
-            if (parsed_res) {
-                // 파싱 성공 시 오탈자 유무와 관계없이 즉시 반환 (첫 번째 성공 모델 우선)
-                if (parsed_res.typos && parsed_res.typos.length > 0) {
-                    if (onProgress) onProgress(`OmniRoute [${target_model}] 모델에서 오탈자 ${parsed_res.typos.length}건 검출 성공!`);
-                } else {
-                    if (onProgress) onProgress(`OmniRoute [${target_model}] 분석 완료 (오탈자 없음)`);
-                }
-                return parsed_res;
-            }
-        } catch (err) {
-            last_error = err;
-            // 이미 성공한 결과가 있으면 추가 시도 없이 반환
-            if (best_result) return best_result;
-        }
-    }
-
-    if (best_result) return best_result;
-    throw last_error || new Error('OmniRoute 서버(localhost:20128)에 연결할 수 없습니다. 터미널에서 [omniroute] 명령어로 서버를 시작해 주세요.');
-}
-
 // ── 0차 하이브리드 정적 문맥 오탈자 규칙 엔진 (100% 결정론적 도출 보장) ──
 function extract_static_contextual_typos(text) {
     if (!text) return [];
@@ -574,11 +447,10 @@ export function apply_typos_to_text(originalText, typosList) {
     return modified;
 }
 
-export async function analyzeDocumentsWithLLM(guidelineText, artifactText, inspectionScope, apiKey, glossaryText, onProgress, selectedModel = 'auto', isSubCall = false, ragContext = "", llmProvider = 'gemini', omniRouteModel = 'auto', customDict = {}, analysisMode = 'typo') {
+export async function analyzeDocumentsWithLLM(guidelineText, artifactText, inspectionScope, apiKey, glossaryText, onProgress, selectedModel = 'auto', isSubCall = false, ragContext = "", customDict = {}, analysisMode = 'typo') {
     const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
-    // OmniRoute는 API 키 불필요
-    if (llmProvider !== 'omniroute' && keys.length === 0) {
-        throw new Error("유효한 Gemini API 키가 제공되지 않았습니다. [설정] 메뉴에서 API 키를 등록하거나 'OmniRoute'를 선택해 주세요.");
+    if (keys.length === 0) {
+        throw new Error("유효한 Gemini API 키가 제공되지 않았습니다. [설정] 메뉴에서 API 키를 등록해 주세요.");
     }
 
     let currentKeyIndex = 0;
@@ -599,7 +471,7 @@ export async function analyzeDocumentsWithLLM(guidelineText, artifactText, inspe
                         await sleep_delay(1500);
                     }
                     
-                    const res = await analyzeDocumentsWithLLM("", chunks[i], inspectionScope, apiKey, glossaryText, onProgress, selectedModel, true, ragContext, llmProvider, omniRouteModel, customDict, analysisMode);
+                    const res = await analyzeDocumentsWithLLM("", chunks[i], inspectionScope, apiKey, glossaryText, onProgress, selectedModel, true, ragContext, customDict, analysisMode);
                     results.push(res);
                 }
                 if (onProgress) onProgress("전체 구간 분석 결과 병합 중...");
@@ -637,7 +509,7 @@ export async function analyzeDocumentsWithLLM(guidelineText, artifactText, inspe
                         await sleep_delay(3000);
                     }
                     
-                    const res = await analyzeDocumentsWithLLM(chunks[i], artifactText, inspectionScope, apiKey, glossaryText, onProgress, selectedModel, true, ragContext, llmProvider, omniRouteModel, customDict, analysisMode);
+                    const res = await analyzeDocumentsWithLLM(chunks[i], artifactText, inspectionScope, apiKey, glossaryText, onProgress, selectedModel, true, ragContext, customDict, analysisMode);
                     results.push(res);
                 }
                 if (onProgress) onProgress("분석 결과 병합 중...");
@@ -806,11 +678,6 @@ ${String(artifactText || '').substring(0, 2000000)}
 ${inspectionScope || '없음'}
 ${ragContext ? `\n${ragContext}` : ''}
 `;
-
-    if (llmProvider === 'omniroute') {
-        const fullPrompt = `${userInput}\n\n[필수 지시: 반드시 모든 응답은 100% 순수 한국어로만 작성하고 지정된 JSON 구조로만 출력하십시오.]`;
-        return await analyze_with_omniroute(fullPrompt, omniRouteModel, onProgress, systemPrompt, userInput, artifactText);
-    }
 
     try {
 
@@ -981,11 +848,8 @@ ${ragContext ? `\n${ragContext}` : ''}
     }
 }
 
-// 공통 AI Q&A 질의응답 처리 엔진 (다중 키, 다중 모델, fetch_with_timeout 및 예외 구출 포함)
-async function call_gemini_or_omniroute_chat(systemPrompt, userInput, apiKey, onProgress, llmProvider = 'gemini', omniRouteModel = 'auto') {
-    if (llmProvider === 'omniroute') {
-        return await analyze_with_omniroute(userInput, omniRouteModel, onProgress, systemPrompt, userInput);
-    }
+// 공통 AI Q&A 질의응답 처리 엔진 (Gemini API 전용: 다중 키, 다중 모델 자동 폴백)
+async function call_gemini_chat(systemPrompt, userInput, apiKey, onProgress) {
 
     const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
     if (keys.length === 0) {
@@ -1057,7 +921,7 @@ async function call_gemini_or_omniroute_chat(systemPrompt, userInput, apiKey, on
     throw new Error(`모든 AI 모델 및 API 키 시도 후 응답을 받지 못했습니다.\n\n[시도 기록]\n${error_log.join('\n')}`);
 }
 
-export async function askRagQuestion(docTitle, docContent, question, apiKey, onProgress, llmProvider = 'gemini', omniRouteModel = 'auto') {
+export async function askRagQuestion(docTitle, docContent, question, apiKey, onProgress) {
     const systemPrompt = `당신은 ISMP 산출물 전문 Q&A 어시스턴트입니다. 
 제공된 문서 [${docTitle}]의 내용을 바탕으로 사용자의 질문에 전문적이고 친절하게 답변하십시오.`;
 
@@ -1066,10 +930,10 @@ export async function askRagQuestion(docTitle, docContent, question, apiKey, onP
 --- [문서 내용 요약] ---
 ${String(docContent || '').substring(0, 15000)}`;
 
-    return await call_gemini_or_omniroute_chat(systemPrompt, userInput, apiKey, onProgress, llmProvider, omniRouteModel);
+    return await call_gemini_chat(systemPrompt, userInput, apiKey, onProgress);
 }
 
-export async function askTotalRagQuestion(question, contextDocs, apiKey, onProgress, llmProvider = 'gemini', omniRouteModel = 'auto') {
+export async function askTotalRagQuestion(question, contextDocs, apiKey, onProgress) {
     let contextText = "";
     if (contextDocs && contextDocs.length > 0) {
         contextDocs.forEach((doc, idx) => {
@@ -1090,5 +954,5 @@ ${contextText}
 --- [사용자 질문] ---
 ${question}`;
 
-    return await call_gemini_or_omniroute_chat(systemPrompt, userInput, apiKey, onProgress, llmProvider, omniRouteModel);
+    return await call_gemini_chat(systemPrompt, userInput, apiKey, onProgress);
 }

@@ -40,7 +40,7 @@ import {
 } from '../utils/interviewPipeline';
 import { loadDesignTokens } from '../utils/designTokens';
 
-export default function InterviewCascadeView({ apiKey, llmProvider, omniRouteModel }) {
+export default function InterviewCascadeView({ apiKey }) {
     // ── 상태 관리 ───────────────────────────────────────────────────
     // 업로드된 인터뷰 파일 목록
     const [interviewFiles, setInterviewFiles] = useState([]);
@@ -156,7 +156,7 @@ export default function InterviewCascadeView({ apiKey, llmProvider, omniRouteMod
             const result = await runInterviewCascadePipeline({
                 interviewFiles,
                 apiKey,
-                modelId: (omniRouteModel && omniRouteModel.startsWith('gemini-')) ? omniRouteModel : DEFAULT_GEMINI_MODEL,
+                modelId: DEFAULT_GEMINI_MODEL,
                 onProgress: (p) => setProgress(p)
             });
 

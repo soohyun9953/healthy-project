@@ -40,7 +40,6 @@ import {
   Menu, 
   X,
   BarChart3,
-  Cpu,
   ChevronLeft,
   ChevronRight,
   PanelLeftClose,
@@ -59,7 +58,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 
-const APP_VERSION = 'v2.28.29';
+const APP_VERSION = 'v2.28.30';
 const APP_LAST_UPDATE = '2026.12.04';
 
 const safeParseJson = (raw, fallback = {}) => {
@@ -364,11 +363,6 @@ function App() {
   const [showKey, setShowKey] = useState(false); // API 키 보이기/숨기기 토글
   const [isLightMode, setIsLightMode] = useState(() => localStorage.getItem('theme_mode') === 'light');
 
-  // LLM 엔진 수동 선택 상태 (gemini | omniroute)
-  const [llmProvider, setLlmProvider] = useState(() => localStorage.getItem('llm_provider') || 'gemini');
-  const [omniRouteModel, setOmniRouteModel] = useState(() => localStorage.getItem('omniroute_model') || 'auto');
-  const [omniRouteApiKey, setOmniRouteApiKey] = useState(() => localStorage.getItem('omniroute_api_key') || '');
-
   // ── 프로젝트 명언/유머 팝업 모달 상태 (스네이크 케이스 준수) ──
   const [show_quote_modal, set_show_quote_modal] = useState(false);
   const [current_quote, set_current_quote] = useState(null);
@@ -388,18 +382,6 @@ function App() {
   const handle_close_quote_modal = useCallback(() => {
     set_show_quote_modal(false);
   }, []);
-
-  useEffect(() => {
-    localStorage.setItem('llm_provider', llmProvider);
-  }, [llmProvider]);
-
-  useEffect(() => {
-    localStorage.setItem('omniroute_model', omniRouteModel);
-  }, [omniRouteModel]);
-
-  useEffect(() => {
-    localStorage.setItem('omniroute_api_key', omniRouteApiKey);
-  }, [omniRouteApiKey]);
 
   // 사이드바 및 테마 상태 저장
   useEffect(() => {
@@ -881,131 +863,8 @@ function App() {
                       {key_error_msg}
                     </div>
                   )}
-                  <p className="helper-text" style={{ marginTop: '6px' }}>할당량 초과 시 자동으로 다음 키로 전환됩니다.</p>
+                  <p className="helper-text" style={{ marginTop: '6px' }}>할당량 초과 시 자동으로 다음 키 및 대체 Gemini 모델로 전환됩니다.</p>
                 </div>
-
-                {/* 분석 엔진 수동 선택 영역 */}
-                <div className="setting-group" style={{ marginBottom: '16px', background: 'rgba(255,255,255,0.02)', padding: '12px', borderRadius: '10px', border: '1px solid var(--glass-border)' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px', fontSize: '13px', fontWeight: 600 }}>
-                    <Cpu size={15} style={{ color: 'var(--accent-blue)' }} /> LLM 분석 엔진 수동 선택
-                  </label>
-                  
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
-                      <input 
-                        type="radio" 
-                        name="llmProvider" 
-                        value="gemini" 
-                        checked={llmProvider === 'gemini'} 
-                        onChange={() => setLlmProvider('gemini')}
-                        style={{ width: 'auto', margin: 0, flexShrink: 0 }}
-                      />
-                      <span>온라인 Gemini API (기본)</span>
-                    </label>
-
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px' }}>
-                      <input 
-                        type="radio" 
-                        name="llmProvider" 
-                        value="omniroute" 
-                        checked={llmProvider === 'omniroute'} 
-                        onChange={() => setLlmProvider('omniroute')}
-                        style={{ width: 'auto', margin: 0, flexShrink: 0 }}
-                      />
-                      <span style={{ color: llmProvider === 'omniroute' ? '#a78bfa' : 'inherit', fontWeight: llmProvider === 'omniroute' ? 700 : 400 }}>
-                        🔀 OmniRoute (로컬 게이트웨이 라우팅)
-                      </span>
-                    </label>
-                  </div>
-
-                  {llmProvider === 'omniroute' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: '1px dashed rgba(167,139,250,0.3)', marginTop: '4px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 10px', background: 'rgba(167,139,250,0.08)', borderRadius: '8px', border: '1px solid rgba(167,139,250,0.2)' }}>
-                        <span style={{ fontSize: '16px' }}>🔀</span>
-                        <div>
-                          <p style={{ margin: 0, fontSize: '11px', fontWeight: 700, color: '#a78bfa' }}>OmniRoute 연결 정보</p>
-                          <p style={{ margin: '2px 0 0', fontSize: '10px', color: 'var(--text-muted)' }}>localhost:20128 · 268개 프로바이더 · 자동 폴백 · 무료 티어 90개+</p>
-                        </div>
-                      </div>
-
-                      <label style={{ fontSize: '11px', color: 'var(--text-muted)' }}>OmniRoute 모델 선택 (대시보드에서 추가한 모델명):</label>
-                      <div style={{ display: 'flex', gap: '6px' }}>
-                        <select
-                          value={['auto', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'claude-3-5-sonnet', 'gpt-4o', 'gpt-4o-mini', 'qwen/qwen-2.5-72b-instruct'].includes(omniRouteModel) ? omniRouteModel : 'custom'}
-                          onChange={(e) => { if (e.target.value !== 'custom') setOmniRouteModel(e.target.value); }}
-                          style={{
-                            flex: 1,
-                            background: '#1e1b4b',
-                            border: '1px solid rgba(167,139,250,0.4)',
-                            borderRadius: '6px',
-                            padding: '6px 8px',
-                            color: '#e2e8f0',
-                            fontSize: '12px',
-                            outline: 'none',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <option value="auto" style={{ background: '#0f172a', color: '#e2e8f0' }}>🔀 auto (★ 추천: OmniRoute 자동 선택)</option>
-                          <option value="gemini-3.8-flash" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-3.8-flash (Google 최신 권장)</option>
-                          <option value="gemini-3.6-flash" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-3.6-flash (Google 안정 고속)</option>
-                          <option value="gemini-4-hydrogen" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-4-hydrogen (Google 4세대 고속)</option>
-                          <option value="gemini-3.5-flash-lite" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-3.5-flash-lite (Google 경량)</option>
-                          <option value="claude-3-5-sonnet" style={{ background: '#0f172a', color: '#e2e8f0' }}>claude-3-5-sonnet (Anthropic)</option>
-                          <option value="gpt-4o" style={{ background: '#0f172a', color: '#e2e8f0' }}>gpt-4o (OpenAI)</option>
-                          <option value="gpt-4o-mini" style={{ background: '#0f172a', color: '#e2e8f0' }}>gpt-4o-mini (OpenAI 경량)</option>
-                          <option value="qwen/qwen-2.5-72b-instruct" style={{ background: '#0f172a', color: '#e2e8f0' }}>qwen-2.5-72b (Alibaba 무료)</option>
-                          <option value="custom" style={{ background: '#0f172a', color: '#e2e8f0' }}>-- 직접 입력 --</option>
-                        </select>
-                      </div>
-
-                      <input
-                        type="text"
-                        value={omniRouteModel}
-                        onChange={(e) => setOmniRouteModel(e.target.value)}
-                        placeholder="모델명 직접 입력 (예: auto, gpt-4o, claude-3-5-sonnet)"
-                        style={{
-                          flex: 1,
-                          background: 'rgba(255,255,255,0.06)',
-                          border: '1px solid rgba(167,139,250,0.3)',
-                          borderRadius: '6px',
-                          padding: '6px 8px',
-                          color: 'var(--text-primary)',
-                          fontSize: '12px',
-                          outline: 'none',
-                          width: '100%',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-
-                      <label style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>OmniRoute 대시보드 API Key (없으면 비워두세요):</label>
-                      <input
-                        type="password"
-                        value={omniRouteApiKey}
-                        onChange={(e) => setOmniRouteApiKey(e.target.value)}
-                        placeholder="대시보드(localhost:20128/dashboard)에서 발급한 API 키"
-                        style={{
-                          background: 'rgba(255,255,255,0.06)',
-                          border: '1px solid rgba(167,139,250,0.3)',
-                          borderRadius: '6px',
-                          padding: '6px 8px',
-                          color: 'var(--text-primary)',
-                          fontSize: '12px',
-                          outline: 'none',
-                          width: '100%',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-
-                      <p style={{ margin: '2px 0 0', fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                        * 로컬 PC에서 OmniRoute 게이트웨이(<code>localhost:20128</code>)가 실행 중일 때 사용할 수 있습니다.
-                      </p>
-                    </div>
-                  )}
-
-
-                </div>
-
-
 
                 <div className="setting-group usage-section">
                   <label>
@@ -1109,24 +968,24 @@ function App() {
           )}
 
           <ErrorBoundary>
-            {activeTab === 'main' && <DocumentValidator apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} />}
+            {activeTab === 'main' && <DocumentValidator apiKey={apiKey} />}
             {activeTab === 'ismpda' && <IsmpDaDashboard />}
-            {activeTab === 'typo' && <TypoValidator apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} />}
+            {activeTab === 'typo' && <TypoValidator apiKey={apiKey} />}
             {activeTab === 'law' && <LawConsultant apiKey={apiKey} isMcpMode={false} />}
             {activeTab === 'law-mcp' && <LawConsultant apiKey={apiKey} isMcpMode={true} />}
             { activeTab === 'erd' && <ErdGenerator apiKey={apiKey} /> }
             { activeTab === 'aippt' && <AiPptDesigner apiKey={apiKey} /> }
-            { activeTab === 'ppt' && <PptGenerator apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} /> }
+            { activeTab === 'ppt' && <PptGenerator apiKey={apiKey} /> }
             { activeTab === 'g2b' && <G2bSearch /> }
-            { activeTab === 'ppt-verify' && <PptValidator apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} /> }
-            { activeTab === 'ssot' && <SSOTValidatorView apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} /> }
-            { activeTab === 'uniform-doc' && <UniformDocGeneratorView apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} /> }
-            { activeTab === 'interview-cascade' && <InterviewCascadeView apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} /> }
-            { activeTab === 'batch-automation' && <BatchAutomationView apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} /> }
+            { activeTab === 'ppt-verify' && <PptValidator apiKey={apiKey} /> }
+            { activeTab === 'ssot' && <SSOTValidatorView apiKey={apiKey} /> }
+            { activeTab === 'uniform-doc' && <UniformDocGeneratorView apiKey={apiKey} /> }
+            { activeTab === 'interview-cascade' && <InterviewCascadeView apiKey={apiKey} /> }
+            { activeTab === 'batch-automation' && <BatchAutomationView apiKey={apiKey} /> }
             { activeTab === 'pptx-master' && <PptxMasterInspectorView /> }
             {activeTab === 'meeting' && <MeetingMinutes apiKey={apiKey} />}
             {activeTab === 'library' && <ReferenceLibrary />}
-            {activeTab === 'rag' && <RagKnowledgeBase apiKey={apiKey} llmProvider={llmProvider} omniRouteModel={omniRouteModel} />}
+            {activeTab === 'rag' && <RagKnowledgeBase apiKey={apiKey} />}
           </ErrorBoundary>
         </div>
       </main>

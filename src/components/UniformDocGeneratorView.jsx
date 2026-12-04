@@ -233,7 +233,7 @@ export const DEFAULT_TOC_SLIDES = [
     }
 ];
 
-export default function UniformDocGeneratorView({ apiKey, llmProvider, omniRouteModel }) {
+export default function UniformDocGeneratorView({ apiKey }) {
     // ── 디자인 토큰 상태 ─────────────────────────────────────────
     const [tokens, setTokens] = useState(() => loadDesignTokens());
     const [isTokenPanelOpen, setIsTokenPanelOpen] = useState(false);
