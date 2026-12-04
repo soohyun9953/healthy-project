@@ -18,7 +18,12 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'modelId와 contents가 필요합니다.' });
     }
 
-    const normalizedModel = String(modelId).startsWith('models/') ? modelId : `models/${modelId}`;
+    const rawModelId = String(modelId).trim();
+    if (!/^(models\/)?[a-zA-Z0-9._-]+$/.test(rawModelId)) {
+        return res.status(400).json({ error: '유효하지 않은 modelId 형식입니다.' });
+    }
+
+    const normalizedModel = rawModelId.startsWith('models/') ? rawModelId : `models/${rawModelId}`;
     const targetUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
 
     try {

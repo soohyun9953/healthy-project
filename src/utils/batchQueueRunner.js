@@ -114,46 +114,73 @@ ${ragContext ? `\n반드시 아래 제공된 [지침 기준문서 / RAG 지식�
 
     const generationConfig = { temperature: 0.1, responseMimeType: 'application/json' };
 
+    const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean);
+    const normalizedModel = String(modelId || 'gemini-2.5-flash').startsWith('models/')
+        ? modelId
+        : `models/${modelId || 'gemini-2.5-flash'}`;
+
     return await executeWithBackoff(async () => {
         let responseData = null;
+        let lastError = null;
 
-        // 1차 프록시 호출
-        try {
-            const proxyRes = await fetch('/api/gemini-proxy', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ apiKey, modelId, contents, generationConfig })
-            });
-            if (proxyRes.ok) {
-                responseData = await proxyRes.json();
-            } else if (proxyRes.status === 429) {
-                const err = new Error('HTTP 429 Too Many Requests');
-                err.status = 429;
-                throw err;
+        for (const cleanKey of keys) {
+            let shouldFallbackDirect = false;
+
+            // 1차 프록시 호출
+            try {
+                const proxyRes = await fetch('/api/gemini-proxy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ apiKey: cleanKey, modelId: normalizedModel, contents, generationConfig })
+                });
+                if (proxyRes.ok) {
+                    responseData = await proxyRes.json();
+                } else if (proxyRes.status === 429) {
+                    const err = new Error('HTTP 429 Too Many Requests');
+                    err.status = 429;
+                    lastError = err;
+                    continue;
+                } else if (proxyRes.status === 401 || proxyRes.status === 403) {
+                    const err = new Error(`Gemini API 인증 오류: ${proxyRes.status}`);
+                    err.status = proxyRes.status;
+                    lastError = err;
+                    continue;
+                } else {
+                    shouldFallbackDirect = true;
+                }
+            } catch {
+                shouldFallbackDirect = true;
             }
-        } catch (e) {
-            if (e?.status === 429) throw e;
+
+            // 2차 직접 엔드포인트 호출 (헤더 기반 키 전달)
+            if (!responseData && shouldFallbackDirect) {
+                const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
+                const directRes = await fetch(directUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-goog-api-key': cleanKey
+                    },
+                    body: JSON.stringify({ contents, generationConfig })
+                });
+                if (directRes.ok) {
+                    responseData = await directRes.json();
+                } else {
+                    const err = new Error(`Gemini API 에러: ${directRes.status}`);
+                    err.status = directRes.status;
+                    lastError = err;
+                    if (directRes.status === 429 || directRes.status === 401 || directRes.status === 403) {
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+
+            if (responseData) break;
         }
 
-        // 2차 직접 엔드포인트 호출
-        if (!responseData && apiKey) {
-            const cleanKey = apiKey.trim();
-            const normalizedModel = modelId.startsWith('models/') ? modelId : `models/${modelId}`;
-            // 쿼리 파라미터와 헤더를 동시 지원하여 CORS/Preflight 및 다양한 네트워크 환경에서 100% 호환 보장
-            const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
-            const directRes = await fetch(directUrl, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ contents, generationConfig })
-            });
-            if (!directRes.ok) {
-                const err = new Error(`Gemini API 에러: ${directRes.status}`);
-                err.status = directRes.status;
-                throw err;
-            }
-            responseData = await directRes.json();
+        if (!responseData && lastError) {
+            throw lastError;
         }
 
         const rawText = responseData?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';

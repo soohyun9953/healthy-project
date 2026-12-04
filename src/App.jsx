@@ -58,7 +58,17 @@ import {
   Quote,
   RefreshCw
 } from 'lucide-react';
-import { processFile } from './utils/fileExtractor';
+
+const APP_VERSION = 'v2.28.28';
+const APP_LAST_UPDATE = '2026.12.04';
+
+const safeParseJson = (raw, fallback = {}) => {
+  try {
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+};
 
 // Google Analytics 이벤트 헬퍼
 const gaEvent = (eventName, params = {}) => {
@@ -338,16 +348,16 @@ function App() {
   });
   const [newKeyInput, setNewKeyInput] = useState('');
   const [key_error_msg, set_key_error_msg] = useState(''); // API 키 에러 메시지
-  // 키 유효성 검사 함수: AIza 또는 AQ로 시작하고 최소 30자 이상
+  // 키 유효성 검사 함수: AIza 또는 AQ.로 시작하고 최소 30자 이상
   const is_valid_key = (k) => {
-    const s = k.trim();
-    return (s.startsWith('AIza') || s.startsWith('AQ')) && s.length >= 30;
+    const s = String(k || '').trim();
+    return (s.startsWith('AIza') || s.startsWith('AQ.')) && s.length >= 30;
   };
   // 하위 컴포넌트에 전달할 콤마 구분 문자열 (유효한 키만)
   const apiKey = apiKeys.filter(k => is_valid_key(k)).join(',');
   // 로컬 스토리지 보존용 원본 문자열 (빈값 제외)
   const raw_api_key_str = apiKeys.filter(k => k.trim() !== '').join(',');
-  const [modelUsage, setModelUsage] = useState(() => JSON.parse(localStorage.getItem('gemini_model_usage') || '{}'));
+  const [modelUsage, setModelUsage] = useState(() => safeParseJson(localStorage.getItem('gemini_model_usage'), {}));
   const [showSettings, setShowSettings] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('sidebar_collapsed') === 'true');
@@ -443,7 +453,7 @@ function App() {
       return;
     }
     if (!is_valid_key(trimmed)) {
-      set_key_error_msg(`❌ 유효하지 않은 키 형식입니다. Gemini API 키는 'AIza'로 시작하고 39자 이상이어야 합니다. (현재: '${trimmed.substring(0, 10)}...', ${trimmed.length}자)`);
+      set_key_error_msg(`❌ 유효하지 않은 키 형식입니다. Gemini API 키는 'AIza' 또는 'AQ.'로 시작하고 30자 이상이어야 합니다. (현재: '${trimmed.substring(0, 10)}...', ${trimmed.length}자)`);
       return;
     }
     if (apiKeys.includes(trimmed)) {
@@ -477,7 +487,7 @@ function App() {
   // 사용량 업데이트 이벤트 리스너
   useEffect(() => {
     const handleUsageUpdate = () => {
-        setModelUsage(JSON.parse(localStorage.getItem('gemini_model_usage') || '{}'));
+        setModelUsage(safeParseJson(localStorage.getItem('gemini_model_usage'), {}));
     };
     window.addEventListener('gemini_usage_updated', handleUsageUpdate);
     return () => window.removeEventListener('gemini_usage_updated', handleUsageUpdate);
@@ -506,7 +516,7 @@ function App() {
 
   const activeTabData = tabs.find(t => t.id === activeTab);
 
-  const keyCount = apiKey.split(',').filter(k => k.trim().startsWith('AIza') || k.trim().startsWith('AQ.')).length;
+  const keyCount = apiKeys.filter(k => is_valid_key(k)).length;
 
   return (
     <div className={`app-container ${isSidebarCollapsed ? 'sidebar-collapsed' : ''} ${isLightMode ? 'light-mode' : ''}`}>
@@ -525,7 +535,7 @@ function App() {
             {!isSidebarCollapsed && (
               <div className="logo-text">
                 <h1>건강한 프로젝트</h1>
-                <span>AI 산출물 검수 v2.28.27</span>
+                <span>AI 산출물 검수 {APP_VERSION}</span>
               </div>
             )}
           </div>
@@ -534,6 +544,7 @@ function App() {
             className="sidebar-toggle-btn"
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
             title={isSidebarCollapsed ? "펼치기" : "접기"}
+            aria-label={isSidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"}
           >
             {isSidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
           </button>
@@ -546,11 +557,14 @@ function App() {
         <nav className="sidebar-nav">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
+            const IconComponent = tab.icon;
             return (
               <button
                 key={tab.id}
                 id={`sidebar-tab-${tab.id}`}
                 className={`nav-item ${isActive ? 'active' : ''}`}
+                title={tab.label}
+                aria-label={tab.label}
                 onClick={() => {
                   setActiveTab(tab.id);
                   setIsMobileMenuOpen(false);
@@ -560,9 +574,15 @@ function App() {
                   });
                 }}
               >
+                <div className="nav-icon-wrapper">
+                  <IconComponent size={18} style={{ color: isActive ? tab.color : undefined, flexShrink: 0 }} />
+                  {isSidebarCollapsed && tab.useGemini && (
+                    <span className="collapsed-ai-dot" title="Gemini AI 지원" />
+                  )}
+                </div>
                 {!isSidebarCollapsed && (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1 }}>
-                    {tab.label}
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tab.label}</span>
                     {tab.useGemini && (
                       <span style={{
                         display: 'inline-flex',
@@ -584,10 +604,7 @@ function App() {
                     )}
                   </span>
                 )}
-                {isSidebarCollapsed && tab.useGemini && (
-                  <Sparkles size={10} style={{ color: '#38bdf8', filter: 'drop-shadow(0 0 2px rgba(56,189,248,0.7))' }} />
-                )}
-                {isActive && !isSidebarCollapsed && <div className="active-indicator" style={{ backgroundColor: tab.color }} />}
+                {isActive && <div className="active-indicator" style={{ backgroundColor: tab.color }} />}
               </button>
             );
           })}
@@ -646,7 +663,7 @@ function App() {
 
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', marginRight: '8px' }}>
               <span className="mobile-hide-text" style={{ fontSize: '9px', color: 'var(--text-muted)', fontWeight: 600, letterSpacing: '0.5px', textTransform: 'uppercase' }}>Last Update</span>
-              <span style={{ fontSize: '12px', color: 'var(--accent-blue)', fontWeight: 700, fontFamily: 'monospace' }}>2026.12.02 v2.28.27</span>
+              <span style={{ fontSize: '12px', color: 'var(--accent-blue)', fontWeight: 700, fontFamily: 'monospace' }}>{APP_LAST_UPDATE} {APP_VERSION}</span>
             </div>
             
             {/* Theme Mode Toggle Button */}
@@ -873,28 +890,30 @@ function App() {
                     <Cpu size={15} style={{ color: 'var(--accent-blue)' }} /> LLM 분석 엔진 수동 선택
                   </label>
                   
-                  <div style={{ display: 'flex', gap: '12px', marginBottom: '10px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
                       <input 
                         type="radio" 
                         name="llmProvider" 
                         value="gemini" 
                         checked={llmProvider === 'gemini'} 
                         onChange={() => setLlmProvider('gemini')}
+                        style={{ width: 'auto', margin: 0, flexShrink: 0 }}
                       />
                       <span>온라인 Gemini API (기본)</span>
                     </label>
 
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px' }}>
                       <input 
                         type="radio" 
                         name="llmProvider" 
                         value="omniroute" 
                         checked={llmProvider === 'omniroute'} 
                         onChange={() => setLlmProvider('omniroute')}
+                        style={{ width: 'auto', margin: 0, flexShrink: 0 }}
                       />
                       <span style={{ color: llmProvider === 'omniroute' ? '#a78bfa' : 'inherit', fontWeight: llmProvider === 'omniroute' ? 700 : 400 }}>
-                        🔀 OmniRoute (268개 프로바이더 자동 라우팅)
+                        🔀 OmniRoute (로컬 게이트웨이 라우팅)
                       </span>
                     </label>
                   </div>
@@ -975,9 +994,8 @@ function App() {
                         }}
                       />
 
-                      <p style={{ margin: '2px 0 0', fontSize: '11px', color: 'rgba(167,139,250,0.8)', lineHeight: 1.5 }}>
-                        * 바탕화면의 <code style={{ background: 'rgba(167,139,250,0.15)', padding: '1px 5px', borderRadius: '4px' }}>OmniRoute-Local-Gateway</code> 폴더 내 <code>start.bat</code> 파일을 기동해 주세요.<br/>
-                        * (현재 에이전트가 백그라운드로 자동 기동하여 즉시 사용 가능한 상태입니다.)
+                      <p style={{ margin: '2px 0 0', fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                        * 로컬 PC에서 OmniRoute 게이트웨이(<code>localhost:20128</code>)가 실행 중일 때 사용할 수 있습니다.
                       </p>
                     </div>
                   )}
@@ -1022,7 +1040,7 @@ function App() {
 
         <div className="content-body">
           {/* 가이드 배너 */}
-          {show_guide && activeTab !== 'rag' && tab_guides[activeTab] && (
+          {show_guide && tab_guides[activeTab] && (
             <div className="glass-panel animate-slide-up" style={{ 
               padding: '16px 20px', 
               marginBottom: '20px', 
@@ -1049,7 +1067,7 @@ function App() {
               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '0 0 10px', lineHeight: 1.45 }}>
                 {tab_guides[activeTab].desc}
               </p>
-              <div style={{ background: 'rgba(0,0,0,0.15)', padding: '10px 12px', borderRadius: '8px', marginBottom: '8px' }}>
+              <div className="guide-steps-box">
                 <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>진행 단계</span>
                 <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '12.5px', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   {tab_guides[activeTab].steps.map((step, idx) => (
@@ -1058,7 +1076,7 @@ function App() {
                 </ul>
               </div>
               {tab_guides[activeTab].tips && (
-                <div style={{ fontSize: '12px', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div style={{ fontSize: '12px', color: 'var(--accent-blue)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <Sparkles size={12} /> <strong>Tip:</strong> {tab_guides[activeTab].tips}
                 </div>
               )}
@@ -1114,36 +1132,28 @@ function App() {
 
       {/* 도움말 매뉴얼 모달 */}
       {show_manual_modal && (
-        <div style={{ 
-          position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', 
-          background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)', 
-          zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: '20px'
-        }}>
-          <div className="glass-panel animate-scale-in" style={{ 
-            width: '100%', maxWidth: '800px', maxHeight: '90vh', 
-            display: 'flex', flexDirection: 'column',
-            border: '1px solid var(--panel-border)', borderRadius: '20px',
-            background: 'linear-gradient(to bottom right, rgba(20,20,30,0.95), rgba(10,10,15,0.98))',
-            boxShadow: '0 24px 64px rgba(0,0,0,0.5)', overflow: 'hidden'
-          }}>
+        <div
+          className="manual-modal-overlay"
+          onClick={() => set_show_manual_modal(false)}
+        >
+          <div
+            className="manual-modal-panel animate-scale-in"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* 모달 헤더 */}
-            <div style={{ 
-              padding: '20px 24px', borderBottom: '1px solid var(--panel-border)', 
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              background: 'rgba(255,255,255,0.02)'
-            }}>
+            <div className="manual-modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <HelpCircle size={24} color="var(--accent-blue)" />
                 <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  건강한 프로젝트 통합 매뉴얼 (v2.15.0)
+                  건강한 프로젝트 통합 매뉴얼 ({APP_VERSION})
                 </h3>
               </div>
               <button 
                 onClick={() => set_show_manual_modal(false)}
+                aria-label="매뉴얼 닫기"
                 style={{ 
                   background: 'none', border: 'none', color: 'var(--text-muted)', 
-                  cursor: 'pointer', padding: '6px' 
+                  cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center'
                 }}
               >
                 <X size={20} />
@@ -1152,8 +1162,8 @@ function App() {
             
             {/* 모달 본문 */}
             <div style={{ padding: '24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              <div style={{ display: 'flex', gap: '12px', background: 'rgba(59, 130, 246, 0.05)', padding: '16px', borderRadius: '12px', border: '1px solid rgba(59, 130, 246, 0.15)' }}>
-                <Sparkles size={20} color="#38bdf8" style={{ flexShrink: 0, marginTop: '2px' }} />
+              <div style={{ display: 'flex', gap: '12px', background: 'rgba(59, 130, 246, 0.08)', padding: '16px', borderRadius: '12px', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
+                <Sparkles size={20} color="var(--accent-blue)" style={{ flexShrink: 0, marginTop: '2px' }} />
                 <div>
                   <h4 style={{ margin: '0 0 6px', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>제미나이 AI 기반 산출물 종합 플랫폼</h4>
                   <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
@@ -1169,8 +1179,8 @@ function App() {
                 <p style={{ margin: '0 0 8px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                   제미나이 AI를 활용한 컴포넌트들을 정상 이용하려면 상단의 <strong>설정 아이콘(<Settings size={12} style={{ verticalAlign: 'middle' }} />)</strong>을 클릭해 최소 1개 이상의 Google Gemini API Key를 연동해야 합니다.
                 </p>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.2)', padding: '10px', borderRadius: '8px' }}>
-                  * API 키는 <code>AIzaSy</code> 또는 <code>AQ.</code>로 시작하는 정식 Google 키여야 합니다. 다중 키를 등록하면 한도가 초과될 시 자동으로 백업 키로 전환됩니다.
+                <div className="manual-modal-note">
+                  * API 키는 <code>AIza</code> 또는 <code>AQ.</code>로 시작하는 30자 이상의 정식 Google 키여야 합니다. 다중 키를 등록하면 한도가 초과될 시 자동으로 백업 키로 전환됩니다.
                 </div>
               </div>
 
@@ -1180,11 +1190,11 @@ function App() {
                 </h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {Object.entries(tab_guides).map(([id, guide]) => (
-                    <div key={id} style={{ padding: '12px', background: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid var(--glass-border)' }}>
+                    <div key={id} className="manual-modal-card">
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
                         <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>{guide.title}</span>
                         {tabs.find(t => t.id === id)?.useGemini && (
-                          <span style={{ fontSize: '10px', color: '#38bdf8', background: 'rgba(56, 189, 248, 0.1)', padding: '1px 5px', borderRadius: '4px', display: 'flex', alignItems: 'center', gap: '2px' }}>
+                          <span style={{ fontSize: '10px', color: 'var(--accent-blue)', background: 'rgba(56, 189, 248, 0.14)', padding: '1px 5px', borderRadius: '4px', display: 'flex', alignItems: 'center', gap: '2px', fontWeight: 700 }}>
                             <Sparkles size={8} /> AI
                           </span>
                         )}
@@ -1200,11 +1210,7 @@ function App() {
             </div>
 
             {/* 모달 푸터 */}
-            <div style={{ 
-              padding: '16px 24px', borderTop: '1px solid var(--panel-border)', 
-              display: 'flex', justifyContent: 'flex-end',
-              background: 'rgba(0,0,0,0.2)'
-            }}>
+            <div className="manual-modal-footer">
               <button 
                 onClick={() => set_show_manual_modal(false)}
                 style={{ 

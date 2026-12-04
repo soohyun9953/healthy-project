@@ -18,6 +18,37 @@ import {
 } from '../utils/mdToDocxConverter.js';
 import { marked } from 'marked';
 
+// XSS 방지용 Markdown 미리보기 HTML Sanitizer (DOMParser 기반)
+function sanitizePreviewHtml(rawHtml) {
+    if (!rawHtml || typeof window === 'undefined' || typeof DOMParser === 'undefined') return '';
+    try {
+        const doc = new DOMParser().parseFromString(String(rawHtml), 'text/html');
+        const blockedTags = 'script,iframe,object,embed,link,style,meta,base,form,svg,math';
+        doc.body.querySelectorAll(blockedTags).forEach((el) => el.remove());
+
+        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT);
+        let node = walker.nextNode();
+        while (node) {
+            for (const attr of Array.from(node.attributes)) {
+                const name = attr.name.toLowerCase();
+                const value = attr.value.trim().toLowerCase().replace(/\s+/g, '');
+                if (name.startsWith('on') || name === 'srcdoc') {
+                    node.removeAttribute(attr.name);
+                } else if (
+                    (name === 'href' || name === 'src' || name === 'xlink:href' || name === 'formaction') &&
+                    (value.startsWith('javascript:') || value.startsWith('vbscript:') || value.startsWith('data:text/html'))
+                ) {
+                    node.removeAttribute(attr.name);
+                }
+            }
+            node = walker.nextNode();
+        }
+        return doc.body.innerHTML;
+    } catch {
+        return '';
+    }
+}
+
 // 샘플 마크다운 템플릿
 const SAMPLE_MARKDOWN = `# 차세대 클라우드 기반 통합의료정보시스템 구축 제안서
 
@@ -938,7 +969,7 @@ export default function MdToDocxConverter() {
                                     fontSize: `${options.fontSizePt || 10.5}pt`,
                                     lineHeight: (options.lineSpacing || 276) / 240,
                                 }}
-                                dangerouslySetInnerHTML={{ __html: marked.parse(editorText || '') }}
+                                dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(marked.parse(editorText || '')) }}
                             />
                         </div>
                     </div>

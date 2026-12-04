@@ -1462,52 +1462,78 @@ async function callGeminiProxyWithJson({ apiKey, modelId, prompt, chunkIndex }) 
     };
 
     let responseData = null;
+    const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean);
+    const normalizedModel = String(modelId || 'gemini-2.5-flash').startsWith('models/')
+        ? modelId
+        : `models/${modelId || 'gemini-2.5-flash'}`;
+    let lastError = null;
 
-    // 1차: 서버 프록시 (/api/gemini-proxy) 시도
-    try {
-        const proxyRes = await fetch('/api/gemini-proxy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                apiKey,
-                modelId,
-                contents,
-                generationConfig
-            })
-        });
+    for (const currentKey of keys) {
+        let shouldFallbackDirect = false;
 
-        if (proxyRes.ok) {
-            responseData = await proxyRes.json();
-        } else if (proxyRes.status !== 404) {
-            const errText = await proxyRes.text();
-            console.warn(`프록시 응답 에러 (${proxyRes.status}):`, errText);
+        // 1차: 서버 프록시 (/api/gemini-proxy) 시도
+        try {
+            const proxyRes = await fetch('/api/gemini-proxy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    apiKey: currentKey,
+                    modelId: normalizedModel,
+                    contents,
+                    generationConfig
+                })
+            });
+
+            if (proxyRes.ok) {
+                responseData = await proxyRes.json();
+            } else if (proxyRes.status === 404) {
+                shouldFallbackDirect = true;
+            } else if (proxyRes.status === 429 || proxyRes.status === 401 || proxyRes.status === 403) {
+                const errText = await proxyRes.text();
+                console.warn(`프록시 응답 에러 (${proxyRes.status}):`, errText);
+                lastError = new Error(`Gemini API 호출 실패 (HTTP ${proxyRes.status})`);
+                continue;
+            } else {
+                const errText = await proxyRes.text();
+                console.warn(`프록시 응답 에러 (${proxyRes.status}):`, errText);
+                shouldFallbackDirect = true;
+            }
+        } catch {
+            // 프록시 미배포 환경 시 직접 호출 폴백
+            shouldFallbackDirect = true;
         }
-    } catch (_proxyErr) {
-        // 프록시 미배포 환경 시 직접 호출 폴백
-    }
 
-    // 2차: 직접 엔드포인트 폴백
-    if (!responseData && apiKey) {
-        const directUrl = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`;
-        const directRes = await fetch(directUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': apiKey
-            },
-            body: JSON.stringify({
-                contents,
-                generationConfig
-            })
-        });
+        // 2차: 직접 엔드포인트 폴백
+        if (!responseData && shouldFallbackDirect) {
+            const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
+            const directRes = await fetch(directUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': currentKey
+                },
+                body: JSON.stringify({
+                    contents,
+                    generationConfig
+                })
+            });
 
-        if (!directRes.ok) {
-            throw new Error(`Gemini API 호출 실패 (HTTP ${directRes.status})`);
+            if (directRes.ok) {
+                responseData = await directRes.json();
+            } else {
+                lastError = new Error(`Gemini API 호출 실패 (HTTP ${directRes.status})`);
+                if (directRes.status === 429 || directRes.status === 401 || directRes.status === 403) {
+                    continue;
+                }
+                throw lastError;
+            }
         }
-        responseData = await directRes.json();
+
+        if (responseData) break;
     }
 
     if (!responseData) {
+        if (lastError) throw lastError;
         return [];
     }
 

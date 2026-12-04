@@ -558,14 +558,15 @@ ${sampleChanges}
 
         if (llmProvider === 'omniroute') {
             endpoint = 'https://api.omniroute.ai/v1/chat/completions';
-            headers['Authorization'] = `Bearer ${apiKey}`;
+            headers['Authorization'] = `Bearer ${String(apiKey || '').split(',')[0]?.trim()}`;
             body = {
                 model: omniRouteModel === 'auto' ? 'gemini-2.5-flash' : omniRouteModel,
                 messages: [{ role: 'user', content: prompt }],
                 temperature: 0.2
             };
         } else {
-            endpoint = `${endpoint}?key=${apiKey}`;
+            const firstKey = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean)[0] || '';
+            headers['x-goog-api-key'] = firstKey;
             body = {
                 contents: [{ parts: [{ text: prompt }] }],
                 generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }

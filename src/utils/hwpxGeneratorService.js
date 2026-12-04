@@ -93,7 +93,8 @@ ${paragraphsJson}
             
             if (onProgress) onProgress(`Gemini API 호출 중... (모델: ${modelToUse.split('/').pop()})`);
             
-            apiURL = `https://generativelanguage.googleapis.com/v1beta/${modelToUse}:generateContent?key=${keyToUse}`;
+            apiURL = `https://generativelanguage.googleapis.com/v1beta/${modelToUse}:generateContent`;
+            headers['x-goog-api-key'] = keyToUse;
             reqBody = {
                 contents: [{ parts: [{ text: userInput }] }],
                 generationConfig: {

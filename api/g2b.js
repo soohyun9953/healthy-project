@@ -21,8 +21,6 @@ export default async function handler(req, res) {
 
     try {
         const key_raw = service_key;
-        const key_encoded = encodeURIComponent(service_key);
-        const key_variants = [...new Set([key_raw, key_encoded])];
 
         const fetch_all_pages = async (base_url_builder) => {
             // 1단계: 첫 페이지 호출 및 전체 개수 파악
@@ -152,50 +150,12 @@ export default async function handler(req, res) {
             }
         }
 
-        let last_error = '';
-        let success = false;
-
-        for (const endpoint of endpoints) {
-            for (const key of key_variants) {
-                let api_url = `${endpoint}?serviceKey=${key}&type=json&numOfRows=100&pageNo=1`;
-                if (inqry_bgn_dt) api_url += `&inqryBgnDt=${inqry_bgn_dt}`;
-                if (inqry_end_dt) api_url += `&inqryEndDt=${inqry_end_dt}`;
-
-                try {
-                    const api_res = await fetch(api_url, {
-                        method: 'GET',
-                        headers: { 'Accept': 'application/json, text/xml' }
-                    });
-
-                    if (api_res.ok) {
-                        const result_text = await api_res.text();
-
-                        if (result_text.includes('SERVICE_KEY_IS_NOT_REGISTERED_ERROR') || result_text.includes('SERVICE_KEY_IS_NOT_REGISTERED')) {
-                            last_error = 'SERVICE_KEY_IS_NOT_REGISTERED';
-                            continue;
-                        }
-                        if (result_text.includes('LIMITED_NUMBER_OF_SERVICE_REQUESTS')) {
-                            last_error = 'LIMITED_NUMBER_OF_SERVICE_REQUESTS';
-                            continue;
-                        }
-                        if (result_text.includes('NO_OPENAPI_SERVICE_ERROR')) {
-                            last_error = `엔드포인트 미지원: ${endpoint}`;
-                            continue;
-                        }
-
-                        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-                        return res.status(200).send(result_text);
-                    }
-                } catch (fetch_err) {
-                    last_error = fetch_err.message;
-                }
-            }
-            if (success) break;
-        }
-
         return res.status(200).json({
             response: {
-                header: { resultCode: '99', resultMsg: last_error || 'SYNCING' },
+                header: {
+                    resultCode: '99',
+                    resultMsg: `지원하지 않는 service_type(${service_type})이거나 조회 중 오류가 발생했습니다.`
+                },
                 body: { items: [] }
             }
         });

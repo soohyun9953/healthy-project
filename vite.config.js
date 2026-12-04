@@ -135,7 +135,6 @@ export default defineConfig({
               // API 키 원본 그대로 사용 (POST body이므로 URL 인코딩 오염 없음)
               // Decoding 키(특수문자 포함)를 URL 파라미터로 넣을 때만 encodeURIComponent 적용
               const key_raw = service_key;
-              const key_encoded = encodeURIComponent(service_key);
 
               // Node.js 내장 https.get 헬퍼
               const https_get = (url) => new Promise((resolve, reject) => {
@@ -148,8 +147,7 @@ export default defineConfig({
                 }).on('error', reject);
               });
 
-              const service_type = (body_json.service_type || 'prespec').toLowerCase(); // 'prespec' | 'bid' | 'orderplan'
-              const key_variants = [...new Set([key_raw, key_encoded])];
+              const service_type = (body_json.service_type || 'prespec').toLowerCase(); // 'prespec' | 'bid' | 'orderplan' | 'contract'
 
               const fetch_all_pages = async (base_url_builder) => {
                 // 1단계: 첫 페이지 호출 및 전체 개수 파악
@@ -295,51 +293,18 @@ export default defineConfig({
                 }
               }
 
-              let last_error = '';
-              let success = false;
-
-              for (const endpoint of endpoints) {
-                for (const key of key_variants) {
-                  let api_url = `${endpoint}?serviceKey=${key}&type=json&numOfRows=100&pageNo=1`;
-                  if (inqry_bgn_dt) api_url += `&inqryBgnDt=${inqry_bgn_dt}`;
-                  if (inqry_end_dt) api_url += `&inqryEndDt=${inqry_end_dt}`;
-
-                  try {
-                    const text = await https_get(api_url);
-
-                    if (text.includes('SERVICE_KEY_IS_NOT_REGISTERED_ERROR') || text.includes('SERVICE_KEY_IS_NOT_REGISTERED')) {
-                      last_error = 'SERVICE_KEY_IS_NOT_REGISTERED';
-                      continue;
-                    }
-                    if (text.includes('LIMITED_NUMBER_OF_SERVICE_REQUESTS')) {
-                      last_error = 'LIMITED_NUMBER_OF_SERVICE_REQUESTS';
-                      continue;
-                    }
-
-                    res.statusCode = 200;
-                    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-                    res.setHeader('Access-Control-Allow-Origin', '*');
-                    res.end(text);
-                    success = true;
-                    break;
-                  } catch (fe) {
-                    last_error = fe.message;
-                  }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.setHeader('Access-Control-Allow-Origin', '*');
+              res.end(JSON.stringify({
+                response: {
+                  header: {
+                    resultCode: '99',
+                    resultMsg: `지원하지 않는 service_type(${service_type})이거나 조회 중 오류가 발생했습니다.`
+                  },
+                  body: { items: [] }
                 }
-                if (success) break;
-              }
-
-              if (!success) {
-                res.statusCode = 200;
-                res.setHeader('Content-Type', 'application/json; charset=utf-8');
-                res.setHeader('Access-Control-Allow-Origin', '*');
-                res.end(JSON.stringify({
-                  response: {
-                    header: { resultCode: '99', resultMsg: last_error || 'SYNCING' },
-                    body: { items: [] }
-                  }
-                }));
-              }
+              }));
             } catch (err) {
               console.error('[G2B 프록시] 서버 오류:', err);
               res.statusCode = 200;

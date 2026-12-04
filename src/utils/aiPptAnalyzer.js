@@ -141,11 +141,11 @@ async function analyzeChunk(chunkText, emphasisText, targetSlideCount, apiKey, o
         while (modelRetries < maxModelRetries) {
             const activeKey = keys[currentKeyIndex];
             const modelId = FALLBACK_MODELS[currentModelIndex];
-            const fetchUrl = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent?key=${activeKey}`;
+            const fetchUrl = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`;
             
             const fetchOptions = {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", "x-goog-api-key": activeKey },
                 body: JSON.stringify({
                     contents: [{ role: "user", parts: [{ text: userInput }] }],
                     generationConfig: { 

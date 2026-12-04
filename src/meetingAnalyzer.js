@@ -43,7 +43,7 @@ export async function callGeminiWithFallback(keys, contents, {
     while (modelRetries < maxModelRetries) {
         const activeKey = keys[currentKeyIndex];
         const modelId = MODELS[currentModelIndex];
-        const url = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent?key=${activeKey}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`;
 
         let elapsedTimer = null;
         if (onProgress) {
@@ -65,7 +65,7 @@ export async function callGeminiWithFallback(keys, contents, {
         try {
             res = await fetch(url, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
                 body: JSON.stringify(body),
             });
         } catch (netErr) {

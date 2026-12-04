@@ -449,7 +449,17 @@ const RagKnowledgeBase = ({ apiKey, llmProvider = 'gemini', omniRouteModel = 'au
                         {isUploading ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
                         {isUploading ? '등록 중...' : (
                             <>
-                                문서직접등록(<span style={{ color: '#ef4444', fontWeight: 'bold' }}>로컬만</span>)
+                                문서직접등록
+                                <span style={{
+                                    background: 'rgba(15, 23, 42, 0.38)',
+                                    color: '#fde047',
+                                    padding: '2px 6px',
+                                    borderRadius: '6px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    marginLeft: '4px',
+                                    border: '1px solid rgba(253, 224, 71, 0.4)'
+                                }}>로컬만</span>
                             </>
                         )}
                     </button>

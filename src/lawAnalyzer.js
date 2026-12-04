@@ -117,7 +117,7 @@ export async function askLawAssistant(query, apiKey, history = [], onMcpCall = n
     while (modelRetries < maxModelRetries) {
       const activeKey = keys[currentKeyIndex];
       const modelId = FALLBACK_MODELS[currentModelIndex];
-      const fetchUrl = `${GEMINI_BASE_URL}/${modelId}:generateContent?key=${activeKey}`;
+      const fetchUrl = `${GEMINI_BASE_URL}/${modelId}:generateContent`;
 
       const payload = {
         systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -129,7 +129,7 @@ export async function askLawAssistant(query, apiKey, history = [], onMcpCall = n
       try {
         const response = await fetch(fetchUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
           body: JSON.stringify(payload),
         });
 
@@ -263,9 +263,9 @@ export async function askGeneralLawAssistant(query, apiKey, history = []) {
       const modelId = FALLBACK_MODELS[currentModelIndex];
       
       try {
-        const response = await fetch(`${GEMINI_BASE_URL}/${modelId}:generateContent?key=${activeKey}`, {
+        const response = await fetch(`${GEMINI_BASE_URL}/${modelId}:generateContent`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: reqContents,
@@ -397,9 +397,9 @@ export async function askLocalRagAssistant(query, apiKey, history = [], onRagCal
         const modelId = FALLBACK_MODELS[currentModelIndex];
         
         try {
-          const response = await fetch(`${GEMINI_BASE_URL}/${modelId}:generateContent?key=${activeKey}`, {
+          const response = await fetch(`${GEMINI_BASE_URL}/${modelId}:generateContent`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemInstruction }] },
               contents: reqContents,

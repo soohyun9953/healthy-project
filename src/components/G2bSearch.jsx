@@ -44,10 +44,10 @@ export default function G2bSearch() {
     const [dataGovApiKey, setDataGovApiKey] = useState(() => {
         try {
             const saved = localStorage.getItem('data_gov_api_key');
-            if (saved && saved.includes('MSbG0t1gvkhYTF6YavITRsNQzYw')) return saved;
+            if (saved && saved.trim()) return saved.trim();
             localStorage.setItem('data_gov_api_key', DEFAULT_API_KEY);
             return DEFAULT_API_KEY;
-        } catch (e) {
+        } catch {
             return DEFAULT_API_KEY;
         }
     });
