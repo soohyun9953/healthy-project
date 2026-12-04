@@ -43,40 +43,313 @@ function extractQuotesFromAnswer(text) {
   return quotes;
 }
 
-// AI 답변 텍스트를 일반 문단과 인용 블록(블록쿼트)으로 나누어 렌더링한다.
-function renderAnswerContent(text) {
+// 인라인 마크다운(**볼드**, `코드`)을 안전한 React 엘리먼트로 변환한다.
+function renderInlineMarkdown(text, keyPrefix = 'in') {
   if (!text) return null;
-  const quoteRegex = /\[([^[\]]{1,20})\]\s*"([^"]+)"/g;
-  const nodes = [];
+  const parts = [];
+  const regex = /(\*\*([^*]+)\*\*|`([^`]+)`)/g;
   let lastIndex = 0;
-  let match;
-  let key = 0;
+  let m;
+  let idx = 0;
 
-  while ((match = quoteRegex.exec(text)) !== null) {
-    const plain = text.slice(lastIndex, match.index);
-    if (plain.trim()) nodes.push(<span key={`p-${key++}`}>{plain}</span>);
-
-    const speaker = match[1].trim();
-    const quote = match[2].trim();
-    const color = getSpeakerColor(speaker);
-    nodes.push(
-      <div key={`q-${key++}`} style={{
-        margin: '6px 0', padding: '8px 12px',
-        borderLeft: `3px solid ${color.border}`,
-        background: color.bg,
-        borderRadius: '0 8px 8px 0',
-        display: 'flex', gap: '8px', alignItems: 'flex-start',
-      }}>
-        <span style={{ fontWeight: 800, fontSize: '12px', color: color.label, flexShrink: 0 }}>{speaker}</span>
-        <span style={{ fontStyle: 'italic', fontSize: '13px' }}>&quot;{quote}&quot;</span>
-      </div>
-    );
-    lastIndex = quoteRegex.lastIndex;
+  while ((m = regex.exec(text)) !== null) {
+    if (m.index > lastIndex) {
+      parts.push(text.slice(lastIndex, m.index));
+    }
+    if (m[2] !== undefined) {
+      parts.push(
+        <strong key={`${keyPrefix}-b-${idx++}`} style={{ fontWeight: 700, color: '#ffffff' }}>
+          {m[2]}
+        </strong>
+      );
+    } else if (m[3] !== undefined) {
+      parts.push(
+        <code
+          key={`${keyPrefix}-c-${idx++}`}
+          style={{
+            background: 'rgba(148, 163, 184, 0.18)',
+            border: '1px solid rgba(148, 163, 184, 0.25)',
+            borderRadius: '4px',
+            padding: '1px 5px',
+            fontSize: '12px',
+            color: '#e2e8f0',
+            fontFamily: 'monospace'
+          }}
+        >
+          {m[3]}
+        </code>
+      );
+    }
+    lastIndex = regex.lastIndex;
   }
 
-  const rest = text.slice(lastIndex);
-  if (rest.trim() || nodes.length === 0) nodes.push(<span key={`p-${key++}`}>{rest || text}</span>);
-  return nodes;
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts.length > 0 ? parts : text;
+}
+
+function splitMarkdownTableRow(line) {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map(cell => cell.trim());
+}
+
+// AI 답변 텍스트를 마크다운(표·제목·리스트·구분선·볼드) + 화자별 인용 카드로 깔끔하게 렌더링한다.
+function renderAnswerContent(text) {
+  if (!text) return null;
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  const nodes = [];
+  const quoteLineRegex = /^(?:[-*•>]\s*)*\[([^[\]]{1,20})\]\s*"([^"]+)"\s*$/;
+  const tableSepRegex = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
+  let i = 0;
+  let key = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // 1. 단독 '>' 라인(모델이 인용구 위에 빈 '>'를 넣는 경우) 무시
+    if (trimmed === '>') {
+      i++;
+      continue;
+    }
+
+    // 2. 구분선 (---, ***)
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      nodes.push(
+        <hr
+          key={`hr-${key++}`}
+          style={{ border: 'none', borderTop: '1px solid rgba(148, 163, 184, 0.2)', margin: '10px 0' }}
+        />
+      );
+      i++;
+      continue;
+    }
+
+    // 3. 마크다운 표 (헤더 줄 + 구분선 줄 + 데이터 줄)
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      tableSepRegex.test(lines[i + 1])
+    ) {
+      const headers = splitMarkdownTableRow(trimmed);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        bodyRows.push(splitMarkdownTableRow(lines[i]));
+        i++;
+      }
+
+      nodes.push(
+        <div
+          key={`tbl-${key++}`}
+          style={{
+            overflowX: 'auto',
+            margin: '10px 0',
+            borderRadius: '8px',
+            border: '1px solid rgba(148, 163, 184, 0.25)',
+            background: 'rgba(15, 23, 42, 0.55)'
+          }}
+        >
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', lineHeight: 1.55 }}>
+            <thead>
+              <tr style={{ background: 'rgba(139, 92, 246, 0.16)', borderBottom: '1px solid rgba(148, 163, 184, 0.28)' }}>
+                {headers.map((h, hIdx) => (
+                  <th
+                    key={hIdx}
+                    style={{
+                      padding: '8px 10px',
+                      textAlign: 'left',
+                      fontWeight: 700,
+                      color: '#e2e8f0',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {renderInlineMarkdown(h, `th-${key}-${hIdx}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row, rIdx) => (
+                <tr
+                  key={rIdx}
+                  style={{
+                    borderBottom: rIdx < bodyRows.length - 1 ? '1px solid rgba(148, 163, 184, 0.14)' : 'none',
+                    background: rIdx % 2 === 1 ? 'rgba(255, 255, 255, 0.02)' : 'transparent'
+                  }}
+                >
+                  {headers.map((_, cIdx) => (
+                    <td
+                      key={cIdx}
+                      style={{
+                        padding: '7px 10px',
+                        color: '#cbd5e1',
+                        verticalAlign: 'top'
+                      }}
+                    >
+                      {renderInlineMarkdown(row[cIdx] || '-', `td-${key}-${rIdx}-${cIdx}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    // 4. 화자별 원문 인용 카드 ([화자] "문장")
+    const quoteMatch = trimmed.match(quoteLineRegex);
+    if (quoteMatch) {
+      const speaker = quoteMatch[1].trim();
+      const quote = quoteMatch[2].trim();
+      const color = getSpeakerColor(speaker);
+      nodes.push(
+        <div
+          key={`q-${key++}`}
+          style={{
+            margin: '6px 0',
+            padding: '8px 12px',
+            borderLeft: `3px solid ${color.border}`,
+            background: color.bg,
+            borderRadius: '0 8px 8px 0',
+            display: 'flex',
+            gap: '8px',
+            alignItems: 'flex-start'
+          }}
+        >
+          <span style={{ fontWeight: 800, fontSize: '12px', color: color.label, flexShrink: 0 }}>{speaker}</span>
+          <span style={{ fontStyle: 'italic', fontSize: '12.5px', color: '#e2e8f0' }}>&quot;{quote}&quot;</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 5. 마크다운 제목 (### / ## / #)
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const fontSize = level <= 2 ? '14.5px' : '13.5px';
+      nodes.push(
+        <div
+          key={`h-${key++}`}
+          style={{
+            fontSize,
+            fontWeight: 800,
+            color: '#c4b5fd',
+            marginTop: nodes.length > 0 ? '12px' : '2px',
+            marginBottom: '4px',
+            letterSpacing: '-0.01em'
+          }}
+        >
+          {renderInlineMarkdown(headingMatch[2], `h-${key}`)}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 6. 일반 인용구 (> ...)
+    if (trimmed.startsWith('>')) {
+      const quoteText = trimmed.replace(/^>\s*/, '');
+      nodes.push(
+        <div
+          key={`bq-${key++}`}
+          style={{
+            margin: '5px 0',
+            padding: '7px 12px',
+            borderLeft: '3px solid rgba(167, 139, 250, 0.5)',
+            background: 'rgba(139, 92, 246, 0.08)',
+            borderRadius: '0 6px 6px 0',
+            fontSize: '12.5px',
+            color: '#cbd5e1'
+          }}
+        >
+          {renderInlineMarkdown(quoteText, `bq-${key}`)}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 7. 불릿 리스트 (- / * / •)
+    const bulletMatch = trimmed.match(/^([-*•])\s+(.+)$/);
+    if (bulletMatch) {
+      nodes.push(
+        <div
+          key={`li-${key++}`}
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '7px',
+            margin: '3px 0',
+            paddingLeft: '4px'
+          }}
+        >
+          <span style={{ color: '#a78bfa', fontWeight: 700, flexShrink: 0 }}>•</span>
+          <span style={{ flex: 1 }}>{renderInlineMarkdown(bulletMatch[2], `li-${key}`)}</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 8. 번호 리스트 (1. ...)
+    const numMatch = trimmed.match(/^(\d+\.)\s+(.+)$/);
+    if (numMatch) {
+      nodes.push(
+        <div
+          key={`ol-${key++}`}
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '7px',
+            margin: '4px 0',
+            paddingLeft: '2px'
+          }}
+        >
+          <span style={{ color: '#93c5fd', fontWeight: 700, flexShrink: 0 }}>{numMatch[1]}</span>
+          <span style={{ flex: 1 }}>{renderInlineMarkdown(numMatch[2], `ol-${key}`)}</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 9. 일반 문단 (문단 내 인라인 [화자] "..." 인용구 포함 시 분리 처리)
+    const isWarningLine = trimmed.includes('⚠️');
+    nodes.push(
+      <p
+        key={`p-${key++}`}
+        style={{
+          margin: '4px 0',
+          padding: isWarningLine ? '6px 10px' : 0,
+          borderRadius: isWarningLine ? '6px' : 0,
+          background: isWarningLine ? 'rgba(245, 158, 11, 0.12)' : 'transparent',
+          border: isWarningLine ? '1px solid rgba(245, 158, 11, 0.35)' : 'none',
+          color: isWarningLine ? '#fde68a' : '#f1f5f9'
+        }}
+      >
+        {renderInlineMarkdown(trimmed, `p-${key}`)}
+      </p>
+    );
+    i++;
+  }
+
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>{nodes}</div>;
 }
 
 // AI 답변에 인용된 발언을, 실제 발언록(transcript)에서 찾아 원문 그대로 보여줄 수 있게 매칭한다.
@@ -242,6 +515,7 @@ export default function MeetingMinutes({ apiKey }) {
   const [isQaLoading, setIsQaLoading]       = useState(false);
   const [qaError, setQaError]               = useState('');
   const [showQaPanel, setShowQaPanel]       = useState(true);
+  const [qaPrecisionMode, setQaPrecisionMode] = useState(false); // false: 표준(3.8 Flash), true: 정밀 분석(4 Neon 우선)
   const [copiedQaId, setCopiedQaId]         = useState(null);
   const [expandedQuoteIds, setExpandedQuoteIds] = useState(new Set()); // 관련 발언(원문) 펼침 상태
   const qaChatEndRef = useRef(null);
@@ -291,10 +565,16 @@ export default function MeetingMinutes({ apiKey }) {
     setQaError('');
 
     try {
-      const contextData = result || textInput;
-      // 최근 6개 대화 히스토리만 유지하여 토큰 최적화
-      const historyForApi = newHistory.slice(-6).map(m => ({ role: m.role, text: m.text }));
-      const res = await askMeetingQuestion(q, contextData, apiKey, historyForApi);
+      // 구조화 회의록 + 원본 녹취록 + 전문 용어 사전을 함께 전달하여 수치·누락 교차 검증
+      const contextPayload = {
+        result: result || null,
+        rawText: textInput || '',
+        terminology,
+        precisionMode: qaPrecisionMode,
+      };
+      // 현재 질문(userMsg) 추가 이전의 대화 히스토리만 전달 (중복 user 턴 방지)
+      const historyForApi = qaMessages.slice(-6).map(m => ({ role: m.role, text: m.text }));
+      const res = await askMeetingQuestion(q, contextPayload, apiKey, historyForApi, { precisionMode: qaPrecisionMode });
       const relatedQuotes = result ? findRelatedTranscriptEntries(res.answer, result.transcript || []) : [];
 
       const botMsg = {
@@ -302,6 +582,7 @@ export default function MeetingMinutes({ apiKey }) {
         role: 'model',
         text: res.answer,
         modelUsed: res.modelUsed,
+        usedRawCrossCheck: res.usedRawCrossCheck,
         relatedQuotes,
         time: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
       };
@@ -1014,19 +1295,65 @@ export default function MeetingMinutes({ apiKey }) {
                   <MessageSquare size={18} color="#c084fc" />
                 </div>
                 <div>
-                  <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                     회의 내용 AI 질의응답 (Q&A)
-                    <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '10px', background: 'rgba(168, 85, 247, 0.2)', color: '#c084fc', fontWeight: 600 }}>
-                      Gemini Multimodal
+                    <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.16)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399', fontWeight: 700 }}>
+                      {textInput.trim() ? '원문 교차검증 ON' : '회의록 기반'}
                     </span>
                   </div>
                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                    생성된 회의록 및 상세 발언록을 기반으로 궁금한 점을 자유롭게 질문하세요.
+                    생성된 회의록, 발언록, 원본 녹취록 및 용어사전을 교차 검증하여 답변합니다.
                   </div>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {/* 표준 / 정밀 분석 모드 전환 토글 */}
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    background: 'rgba(15, 23, 42, 0.5)',
+                    border: '1px solid rgba(139, 92, 246, 0.3)',
+                    borderRadius: '8px',
+                    padding: '2px'
+                  }}
+                  title="정밀 분석 모드는 Gemini 4 Neon을 우선 사용하여 수치·쟁점 교차 검증 정확도를 높입니다"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setQaPrecisionMode(false)}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      background: !qaPrecisionMode ? 'rgba(139, 92, 246, 0.35)' : 'transparent',
+                      color: !qaPrecisionMode ? '#f5f3ff' : 'var(--text-muted)',
+                      transition: 'all 0.15s'
+                    }}
+                  >
+                    ⚡ 표준
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQaPrecisionMode(true)}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      background: qaPrecisionMode ? 'linear-gradient(135deg, #7c3aed, #2563eb)' : 'transparent',
+                      color: qaPrecisionMode ? '#ffffff' : 'var(--text-muted)',
+                      transition: 'all 0.15s'
+                    }}
+                  >
+                    🎯 정밀 분석
+                  </button>
+                </div>
                 {qaMessages.length > 0 && (
                   <button
                     onClick={handleClearQa}
@@ -1130,23 +1457,28 @@ export default function MeetingMinutes({ apiKey }) {
                               {msg.modelUsed}
                             </span>
                           )}
+                          {msg.usedRawCrossCheck && (
+                            <span style={{ fontSize: '10px', color: '#34d399', background: 'rgba(16,185,129,0.14)', padding: '1px 5px', borderRadius: '4px', fontWeight: 600 }}>
+                              원문검증
+                            </span>
+                          )}
                           <span>{msg.time}</span>
                         </div>
 
                         <div style={{
-                          maxWidth: '88%',
+                          maxWidth: '92%',
                           padding: '12px 16px',
                           borderRadius: msg.role === 'user' ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
                           background: msg.role === 'user'
                             ? 'linear-gradient(135deg, #6366f1, #4f46e5)'
-                            : 'rgba(30, 41, 59, 0.85)',
+                            : 'rgba(30, 41, 59, 0.88)',
                           border: msg.role === 'user'
                             ? '1px solid rgba(99, 102, 241, 0.4)'
-                            : '1px solid rgba(148, 163, 184, 0.15)',
+                            : '1px solid rgba(148, 163, 184, 0.18)',
                           color: '#f8fafc',
                           fontSize: '13px',
-                          lineHeight: '1.7',
-                          whiteSpace: 'pre-wrap',
+                          lineHeight: '1.68',
+                          whiteSpace: msg.role === 'user' ? 'pre-wrap' : 'normal',
                           wordBreak: 'break-word',
                           boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
                         }}>

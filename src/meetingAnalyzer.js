@@ -3,7 +3,7 @@
 //  Gemini 텍스트 기반 회의록 생성 파이프라인
 // ─────────────────────────────────────────────
 
-import { FALLBACK_MODELS } from './utils/geminiModels.js';
+import { FALLBACK_MODELS, buildModelFallbackChain } from './utils/geminiModels.js';
 
 // 청크 하나당 최대 입력 글자 수. 회의록 분석은 원문 전체를 교정된 발언록으로
 // "재구성"해야 하므로(출력 길이 ≈ 입력 길이), 오탈자 검사 등 다른 기능보다
@@ -33,8 +33,9 @@ export async function callGeminiWithFallback(keys, contents, {
     onProgress = null,
     progressLabel = 'AI 분석',
     showElapsed = false,
+    preferredModel = null,
 } = {}) {
-    const MODELS = FALLBACK_MODELS;
+    const MODELS = preferredModel ? buildModelFallbackChain(preferredModel) : FALLBACK_MODELS;
     let currentKeyIndex = 0;
     let currentModelIndex = 0;
     let modelRetries = 0;
@@ -536,64 +537,116 @@ export async function analyzeMeeting(text, apiKey, terminology = [], onProgress)
 // ─────────────────────────────────────────────
 //  회의 내용 대상 AI 질의응답 (Q&A) 파이프라인
 // ─────────────────────────────────────────────
-// Q&A에 실어보낼 전체 컨텍스트 상한과, 그중 발언록(transcript)에 최소로 보장할 글자 수.
-// 발언록은 [화자별 발언록 상세] 섹션으로 다른 요약 섹션들 뒤에 이어붙기 때문에,
-// 예전에는 contextText.substring(0, 100000)로 "뒤에서부터" 잘려나가 회의 후반부
-// 발언이 통째로 사라지는 문제가 있었다. 이제는 요약 섹션과 발언록의 예산을 분리하고,
-// 발언록이 예산을 초과하면 질문과 관련도 높은 발언을 우선 선별해 담는다.
-const MAX_QA_CONTEXT_CHARS = 120000;
-const MIN_TRANSCRIPT_BUDGET_CHARS = 20000;
+// Gemini 3.8/3.6/4 계열의 1M 토큰 컨텍스트를 활용해 일반 회의록(수만~십수만 자)은
+// 발췌 손실 없이 '구조화 회의록 + 원본 녹취록 + 전문 용어 사전' 전문을 교차 검증한다.
+// 초대형 문서로 상한을 초과할 때만 한국어 어근·유의어 + 앞뒤 문맥(±3줄) 윈도우 발췌를 적용한다.
+const MAX_QA_CONTEXT_CHARS = 260000;
+const MIN_TRANSCRIPT_BUDGET_CHARS = 80000;
+const MIN_RAW_TEXT_BUDGET_CHARS = 100000;
 
 const QA_STOPWORDS = new Set([
     '그리고', '그러나', '그래서', '하지만', '또한', '대해', '대한', '에서', '에게', '으로', '로써',
     '에서는', '것을', '것은', '합니다', '했습니다', '입니다', '있습니다', '됩니다', '무엇', '어떤',
     '대해서', '누가', '언제', '어디', '어떻게', '왜', '알려줘', '알려주세요', '정리해줘', '해줘',
+    '내용', '관련', '부분', '정도', '이번', '회의', '질문', '설명', '정리', '말해줘',
 ]);
 
-function tokenizeQuestion(question) {
-    return Array.from(new Set(
-        (question.match(/[가-힣a-zA-Z0-9]{2,}/g) || [])
-            .map(w => w.toLowerCase())
-            .filter(w => !QA_STOPWORDS.has(w))
-    ));
+// 한국어 복합어/조사·접미사 분리용 꼬리 패턴
+const KO_SUFFIX_REGEX = /(관련|내용|현황|사항|여부|기준|방안|전략|계획|목록|내역|비교|분석|에서|으로|에게|까지|부터|들은|들이|처럼|보다|별|은|는|이|가|을|를|의|에|와|과|도|만|로)$/;
+
+// 공공 IT/컨설팅 회의 Q&A 도메인 유의어 확장
+const QA_SYNONYM_GROUPS = [
+    ['예산', '사업비', '비용', '금액', '단가', '감리비', '투입비', '견적', '억', '천만', '만원', '한도'],
+    ['시스템', '플랫폼', '정보망', '모듈', '서비스', '포털', '솔루션', '인프라', '고도화', '구축'],
+    ['일정', '기한', '마감', '스케줄', '단계', '차년도', '연도', '분기', '월', '주차', '착수', '완료'],
+    ['담당', '담당자', '부서', '팀', '역할', '책임', '주관', '수행', '발주'],
+    ['리스크', '위험', '이슈', '우려', '문제', '제약', '한계', '대응', '방안', '해결'],
+    ['결론', '결정', '확정', '합의', '의결', '방향', '채택', '보류', '제외'],
+];
+
+export function tokenizeQuestion(question) {
+    const rawTokens = (String(question || '').match(/[가-힣a-zA-Z0-9]{2,}/g) || [])
+        .map(w => w.toLowerCase());
+
+    const expanded = new Set();
+    for (const token of rawTokens) {
+        if (!QA_STOPWORDS.has(token)) expanded.add(token);
+
+        // 한국어 조사·접미사 반복 제거 (예: "예산관련" -> "예산", "시스템별" -> "시스템")
+        let stem = token;
+        for (let step = 0; step < 3; step++) {
+            const stripped = stem.replace(KO_SUFFIX_REGEX, '');
+            if (!stripped || stripped === stem || stripped.length < 2) break;
+            stem = stripped;
+            if (!QA_STOPWORDS.has(stem)) expanded.add(stem);
+        }
+    }
+
+    // 도메인 유의어 확장 (질문 의도와 맞닿은 금액·단위·시스템 발언 누락 방지)
+    const baseList = Array.from(expanded);
+    for (const group of QA_SYNONYM_GROUPS) {
+        const hit = baseList.some(t => group.some(g => t.includes(g) || g.includes(t)));
+        if (hit) {
+            group.forEach(g => expanded.add(g));
+        }
+    }
+
+    return Array.from(expanded);
 }
 
-// 긴 텍스트(발언록 등)를 줄 단위로 받아, 예산 안에서 질문과 관련도 높은 줄을 우선 채택한다.
-// 회의의 시작/끝 부분은 관련도와 무관하게 최소한씩 포함해 전체 맥락을 유지한다.
-function selectRelevantLines(lines, question, maxChars) {
+// 긴 텍스트(발언록/원본 녹취록)를 줄 단위로 받아, 예산 안에서 질문 관련도가 높은 구간을
+// 앞뒤 ±windowRadius 줄의 대화 문맥까지 함께 묶어 발췌한다.
+export function selectRelevantLines(lines, question, maxChars, windowRadius = 3) {
+    if (!Array.isArray(lines) || lines.length === 0) return '';
     const full = lines.join('\n');
-    if (full.length <= maxChars || lines.length === 0) return full;
+    if (full.length <= maxChars) return full;
 
     const keywords = tokenizeQuestion(question);
-    const edgeCount = 5;
+    const edgeCount = 6;
     const alwaysInclude = new Set();
     for (let i = 0; i < Math.min(edgeCount, lines.length); i++) alwaysInclude.add(i);
     for (let i = Math.max(0, lines.length - edgeCount); i < lines.length; i++) alwaysInclude.add(i);
 
     const scored = lines.map((line, idx) => {
-        if (alwaysInclude.has(idx) || keywords.length === 0) return { idx, score: 0 };
+        if (keywords.length === 0) return { idx, score: 0 };
         const lower = line.toLowerCase();
         let score = 0;
-        for (const kw of keywords) { if (lower.includes(kw)) score++; }
+        for (const kw of keywords) {
+            if (lower.includes(kw)) score += kw.length >= 2 ? 2 : 1;
+        }
+        // 금액/숫자/비율이 포함된 줄은 수치 질문일 때 소폭 가산
+        if (score > 0 && /\d+(?:\.\d+)?\s*(억|천만|백만|만|원|%|개월|주|일|명|건)/.test(line)) {
+            score += 2;
+        }
         return { idx, score };
     }).filter(s => s.score > 0).sort((a, b) => b.score - a.score || a.idx - b.idx);
 
     const selectedIdx = new Set(alwaysInclude);
     let currentLen = Array.from(alwaysInclude).reduce((sum, i) => sum + lines[i].length + 1, 0);
 
+    const tryAddIndex = (i) => {
+        if (i < 0 || i >= lines.length || selectedIdx.has(i)) return true;
+        const addLen = lines[i].length + 1;
+        if (currentLen + addLen > maxChars) return false;
+        selectedIdx.add(i);
+        currentLen += addLen;
+        return true;
+    };
+
     for (const s of scored) {
-        if (currentLen + lines[s.idx].length + 1 > maxChars) continue;
-        selectedIdx.add(s.idx);
-        currentLen += lines[s.idx].length + 1;
+        if (!tryAddIndex(s.idx)) continue;
+        // 질문-답변이 이어지는 앞뒤 문맥(±windowRadius 줄)도 함께 확보
+        for (let offset = 1; offset <= windowRadius; offset++) {
+            tryAddIndex(s.idx + offset);
+            tryAddIndex(s.idx - offset);
+        }
+        if (currentLen >= maxChars * 0.96) break;
     }
 
     // 관련 발언이 부족해 예산이 많이 남으면, 앞에서부터 순서대로 채워 최대한 맥락을 보강한다.
     if (currentLen < maxChars * 0.5) {
         for (let i = 0; i < lines.length && currentLen < maxChars; i++) {
-            if (selectedIdx.has(i)) continue;
-            if (currentLen + lines[i].length + 1 > maxChars) continue;
-            selectedIdx.add(i);
-            currentLen += lines[i].length + 1;
+            tryAddIndex(i);
         }
     }
 
@@ -608,80 +661,160 @@ function selectRelevantLines(lines, question, maxChars) {
     return resultLines.join('\n');
 }
 
-export async function askMeetingQuestion(question, contextData, apiKey, chatHistory = []) {
+function normalizeQaHistory(chatHistory, currentQuestion) {
+    if (!Array.isArray(chatHistory) || chatHistory.length === 0) return [];
+    const trimmedCurrent = String(currentQuestion || '').trim();
+    const cleaned = [];
+
+    for (const msg of chatHistory) {
+        const text = String(msg?.text || '').trim();
+        if (!text) continue;
+        const role = msg.role === 'user' ? 'user' : 'model';
+        // 첫 턴이 model이면 Gemini 대화 규칙 위반이므로 스킵
+        if (cleaned.length === 0 && role === 'model') continue;
+        // 연속된 동일 role은 하나의 턴으로 병합
+        if (cleaned.length > 0 && cleaned[cleaned.length - 1].role === role) {
+            cleaned[cleaned.length - 1].parts[0].text += `\n\n${text}`;
+        } else {
+            cleaned.push({ role, parts: [{ text }] });
+        }
+    }
+
+    // 실수로 현재 질문이 마지막 user 턴으로 이미 포함되어 있으면 중복 제거
+    if (
+        cleaned.length > 0 &&
+        cleaned[cleaned.length - 1].role === 'user' &&
+        cleaned[cleaned.length - 1].parts[0].text.trim() === trimmedCurrent
+    ) {
+        cleaned.pop();
+    }
+
+    // 마지막 턴이 user로 끝나면(다음에 currentPrompt user 턴이 바로 붙으므로) 제거해 교대 유지
+    while (cleaned.length > 0 && cleaned[cleaned.length - 1].role === 'user') {
+        cleaned.pop();
+    }
+
+    return cleaned;
+}
+
+export async function askMeetingQuestion(question, contextData, apiKey, chatHistory = [], options = {}) {
     const keys = String(apiKey).split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
     if (keys.length === 0) throw new Error('유효한 Gemini API 키가 없습니다. 설정에서 API 키를 입력해 주세요.');
 
-    let contextText = '';
-    if (typeof contextData === 'string') {
-        const lines = contextData.split('\n');
-        contextText = selectRelevantLines(lines, question, MAX_QA_CONTEXT_CHARS);
-    } else if (contextData && typeof contextData === 'object') {
-        const sections = [];
-        if (contextData.meetingTitle) sections.push(`[회의명]\n${contextData.meetingTitle}`);
-        if (contextData.meetingContext) sections.push(`[회의 목적 및 배경]\n${contextData.meetingContext}`);
-        if (contextData.agenda) sections.push(`[회의 안건]\n${contextData.agenda}`);
-        if (contextData.summary) sections.push(`[종합 요약]\n${contextData.summary}`);
+    // 하위 호환: 문자열 / result 객체 / { result, rawText, terminology, precisionMode } 모두 지원
+    let resultObj = null;
+    let rawText = '';
+    let terminology = [];
+    let precisionMode = Boolean(options?.precisionMode);
 
-        if ((contextData.topicSummaries || []).length > 0) {
-            sections.push(`[주제별 상세 논의 내용]\n` + contextData.topicSummaries.map((t, i) => `주제 ${i + 1}. ${t.topic}\n- 내용: ${t.content}${t.result ? `\n- 결론: ${t.result}` : ''}`).join('\n\n'));
+    if (typeof contextData === 'string') {
+        rawText = contextData;
+    } else if (contextData && typeof contextData === 'object') {
+        if ('result' in contextData || 'rawText' in contextData || 'terminology' in contextData) {
+            resultObj = contextData.result || null;
+            rawText = typeof contextData.rawText === 'string' ? contextData.rawText : '';
+            terminology = Array.isArray(contextData.terminology) ? contextData.terminology : [];
+            if (typeof contextData.precisionMode === 'boolean') precisionMode = contextData.precisionMode;
+        } else {
+            resultObj = contextData;
         }
-        if ((contextData.keyInsights || []).length > 0) {
-            sections.push(`[핵심 인사이트]\n` + contextData.keyInsights.map((ins, i) => `${i + 1}. [${ins.type}] ${ins.content}`).join('\n'));
+    }
+
+    const sections = [];
+
+    // 1. 전문 용어 사전 (고유명사·시스템명·약어 오해 방지)
+    if (terminology.length > 0) {
+        const termLines = terminology
+            .filter(t => t?.word)
+            .map(t => `- ${t.word}${t.desc ? `: ${t.desc}` : ''}`);
+        if (termLines.length > 0) {
+            sections.push(`[프로젝트 전문 용어 사전]\n${termLines.join('\n')}`);
         }
-        if ((contextData.decisions || []).length > 0) {
-            sections.push(`[결정된 사항]\n` + contextData.decisions.map((d, i) => `- ${d}`).join('\n'));
+    }
+
+    // 2. 1차 구조화 회의록 요약 섹션
+    if (resultObj) {
+        if (resultObj.meetingTitle) sections.push(`[회의명]\n${resultObj.meetingTitle}`);
+        if (resultObj.meetingContext) sections.push(`[회의 목적 및 배경]\n${resultObj.meetingContext}`);
+        if (resultObj.agenda) sections.push(`[회의 안건]\n${resultObj.agenda}`);
+        if (resultObj.summary) sections.push(`[종합 요약]\n${resultObj.summary}`);
+
+        if ((resultObj.topicSummaries || []).length > 0) {
+            sections.push(`[주제별 상세 논의 내용]\n` + resultObj.topicSummaries.map((t, i) => `주제 ${i + 1}. ${t.topic}\n- 내용: ${t.content}${t.result ? `\n- 결론: ${t.result}` : ''}`).join('\n\n'));
         }
-        if ((contextData.actionItems || []).length > 0) {
-            sections.push(`[할 일(Action Items) 및 담당자]\n` + contextData.actionItems.map((a, i) => `${i + 1}. 과제: ${a.task} | 담당자: ${a.owner || '미정'} | 기한: ${a.deadline || '미정'} | 우선순위: ${a.priority || '보통'}`).join('\n'));
+        if ((resultObj.keyInsights || []).length > 0) {
+            sections.push(`[핵심 인사이트]\n` + resultObj.keyInsights.map((ins, i) => `${i + 1}. [${ins.type}] ${ins.content}`).join('\n'));
         }
-        if (contextData.futurePlans) {
-            const fp = contextData.futurePlans;
+        if ((resultObj.decisions || []).length > 0) {
+            sections.push(`[결정된 사항]\n` + resultObj.decisions.map(d => `- ${d}`).join('\n'));
+        }
+        if ((resultObj.actionItems || []).length > 0) {
+            sections.push(`[할 일(Action Items) 및 담당자]\n` + resultObj.actionItems.map((a, i) => `${i + 1}. 과제: ${a.task} | 담당자: ${a.owner || '미정'} | 기한: ${a.deadline || '미정'} | 우선순위: ${a.priority || '보통'}`).join('\n'));
+        }
+        if (resultObj.futurePlans) {
+            const fp = resultObj.futurePlans;
             const fpLines = [];
             if ((fp.shortTerm || []).length > 0) fpLines.push('단기 계획: ' + fp.shortTerm.map(p => `${p.plan} (담당: ${p.owner || '-'}, 목표: ${p.targetDate || '-'})`).join(', '));
             if ((fp.longTerm || []).length > 0) fpLines.push('중장기 계획: ' + fp.longTerm.map(p => `${p.plan} (담당: ${p.owner || '-'}, 목표: ${p.targetDate || '-'})`).join(', '));
             if (fpLines.length > 0) sections.push(`[향후 계획]\n` + fpLines.join('\n'));
         }
-
-        const metaText = sections.join('\n\n====================\n\n');
-
-        if ((contextData.transcript || []).length > 0) {
-            const transcriptLines = contextData.transcript.map(t => `[${t.speaker}] ${t.text}`);
-            const transcriptBudget = Math.max(MIN_TRANSCRIPT_BUDGET_CHARS, MAX_QA_CONTEXT_CHARS - metaText.length - 200);
-            const transcriptSection = selectRelevantLines(transcriptLines, question, transcriptBudget);
-            sections.push(`[화자별 발언록 상세 (Transcript) - 질문과 관련도가 높은 발언 위주로 발췌됨]\n${transcriptSection}`);
-        }
-
-        contextText = sections.join('\n\n====================\n\n');
     }
 
-    const systemInstruction = `당신은 회의록 분석 및 질의응답을 수행하는 전문 AI 어시스턴트입니다.
-제공된 [회의 내용 및 상세 발언록]을 바탕으로 사용자의 질문에 정확하고 구체적이며 친절하게 답변하세요.
+    const metaLen = sections.join('\n\n====================\n\n').length;
+    const remainingBudget = Math.max(MIN_TRANSCRIPT_BUDGET_CHARS + MIN_RAW_TEXT_BUDGET_CHARS, MAX_QA_CONTEXT_CHARS - metaLen - 500);
+    const hasTranscript = Boolean(resultObj && (resultObj.transcript || []).length > 0);
+    const hasRawText = Boolean(rawText && rawText.trim().length > 0);
 
-[답변 원칙]
-1. 회의 내용에 근거하여 사실에 입각해 명확히 답변하세요. 요약이나 짐작으로 얼버무리지 말고, 질문과 직접 관련된 세부 내용(수치, 일정, 담당자, 구체적 발언 등)을 최대한 구체적으로 제시하세요.
-2. 답변의 핵심 근거가 되는 발언은 반드시 발언록 원문을 그대로 인용하세요. 인용 시 "[화자] "원문 문장 그대로""와 같이 화자 레이블과 큰따옴표를 함께 표기하고, 문장을 절대 바꿔 쓰지(의역하지) 마세요. 관련 발언이 여러 개면 2~4개까지 인용해도 됩니다.
-3. 결정사항·과제·일정을 답할 때도 회의록에 적힌 표현을 최대한 그대로 살려서 답하세요.
-4. 회의 내용에 명시되지 않은 추측이나 외부 지식은 "회의 내용에는 언급되지 않았으나"와 같이 명확히 구분하여 안내하세요.
-5. 가독성을 위해 개조식(•, 번호)과 볼드체(**)를 적절히 활용하고, 인용 발언은 별도 줄로 구분해 정리하세요.`;
-
-    const contents = [];
-
-    // 이전 대화 히스토리 구성
-    if (chatHistory && chatHistory.length > 0) {
-        chatHistory.forEach(msg => {
-            contents.push({
-                role: msg.role === 'user' ? 'user' : 'model',
-                parts: [{ text: msg.text }]
-            });
-        });
+    // 3. 1차 정제 화자별 발언록
+    if (hasTranscript) {
+        const transcriptLines = resultObj.transcript.map(t => `[${t.speaker}] ${t.text}`);
+        const transcriptBudget = hasRawText
+            ? Math.max(MIN_TRANSCRIPT_BUDGET_CHARS, Math.floor(remainingBudget * 0.45))
+            : remainingBudget;
+        const transcriptFullLen = transcriptLines.join('\n').length;
+        const transcriptSection = selectRelevantLines(transcriptLines, question, transcriptBudget, 3);
+        const label = transcriptFullLen <= transcriptBudget
+            ? '[화자별 발언록 상세 (Transcript - 전문 포함)]'
+            : '[화자별 발언록 상세 (Transcript - 질문 관련 구간 및 앞뒤 문맥 발췌)]';
+        sections.push(`${label}\n${transcriptSection}`);
     }
 
-    // 현재 사용자 질문 (컨텍스트 포함)
-    const currentPrompt = `[회의 내용 및 상세 발언록]
+    // 4. 원본 녹취록 / 전사 원문 (1차 가공 시 발생한 수치 오기·누락 교차 검증용 최우선 근거)
+    if (hasRawText) {
+        const rawLines = rawText.trim().split('\n');
+        const rawBudget = hasTranscript
+            ? Math.max(MIN_RAW_TEXT_BUDGET_CHARS, Math.floor(remainingBudget * 0.55))
+            : remainingBudget;
+        const rawFullLen = rawText.trim().length;
+        const rawSection = selectRelevantLines(rawLines, question, rawBudget, 3);
+        const rawLabel = rawFullLen <= rawBudget
+            ? '[원본 녹취록 / 전사 원문 (최우선 사실 근거 - 전문 포함)]'
+            : '[원본 녹취록 / 전사 원문 (최우선 사실 근거 - 질문 관련 구간 및 앞뒤 문맥 발췌)]';
+        sections.push(`${rawLabel}\n${rawSection}`);
+    }
+
+    const contextText = sections.join('\n\n====================\n\n');
+
+    const systemInstruction = `당신은 공공·기업 IT 프로젝트 회의록을 정밀 분석하고 사실에 기반해 질의응답을 수행하는 수석 컨설턴트 AI 어시스턴트입니다.
+제공된 [프로젝트 전문 용어 사전], [1차 구조화 회의록], [화자별 발언록], 그리고 [원본 녹취록 / 전사 원문]을 교차 검증하여 사용자의 질문에 정확하고 누락 없이 답변하세요.
+
+[핵심 정확도 원칙]
+1. **원본 최우선 교차 검증**: [1차 구조화 회의록]과 [원본 녹취록 / 전사 원문]의 수치(금액·예산·인원·기간), 시스템명, 결정사항이 조금이라도 다르면 반드시 **원본 녹취록의 실제 발언 맥락**을 최우선 근거로 확인하세요. 1차 요약에서 누락된 세부 항목도 원본에서 끝까지 찾아내어 보완하세요.
+2. **STT(음성인식) 오인식 및 수치 모순 검증**:
+   - 원문에 전체 맥락과 명백히 충돌하는 숫자/단위(예: 전체 예산이 12억 원인데 개별 항목이 47억 원으로 적혀 있거나, 7억↔70억·4.7억↔47억처럼 자릿수 오기가 의심되는 경우)가 있으면 **절대 모순된 수치를 무비판적으로 섞어 쓰지 마세요.**
+   - 인용구에는 원문 그대로 표기하되, 해설에서 **\`⚠️ 원문 표기 주의\`**로 원문 문자열과 문맥상 추정치(예: "원문에는 '47억 원'으로 기록되어 있으나 전체 12억 한도 및 5억 미만 분할 맥락상 '4억 7천만 원(4.7억)'의 STT 오인식으로 보임")를 명확히 구분해 안내하세요.
+3. **전수 추출 & 표 구조화**: "각 시스템별", "담당자별", "항목별", "예산", "일정"처럼 여러 항목을 묻는 질문에는 회의 전체에서 언급된 **모든 항목을 빠짐없이 스캔**해 마크다운 표(\`| 구분 | 주요 내용 | 비고 |\`)로 먼저 한눈에 정리한 뒤 세부 근거를 설명하세요. 구체적 수치나 담당자가 언급되지 않은 항목은 추측하지 말고 \`미언급\`으로 명시하세요.
+4. **원문 근거 직접 인용 형식**:
+   - 핵심 근거 발언은 반드시 별도 줄에 \`[화자] "원문 문장 그대로"\` 형식으로 인용하세요. (앞에 \`>\` 마크다운 기호를 붙이지 말고 줄 맨 앞에 바로 \`[화자] "..."\`를 쓰세요.)
+   - 인용 문장은 임의로 수정·의역하지 말고, 관련 발언이 여러 개면 2~5개까지 인용하세요.
+5. **사실과 추론의 엄격한 구분**: 회의록 및 원문에 없는 내용은 지어내지 말고 "회의 내용에서 확인되지 않음"으로 명확히 구분해 답변하세요.`;
+
+    const contents = normalizeQaHistory(chatHistory, question);
+
+    const currentPrompt = `[회의 자료 (요약·발언록·원본 전사 텍스트)]
 ${contextText}
 
-[질문]
+[사용자 질문]
 ${question}`;
 
     contents.push({
@@ -691,7 +824,11 @@ ${question}`;
 
     const { text: answer, modelUsed } = await callGeminiWithFallback(keys, contents, {
         systemInstruction,
-        generationConfig: { temperature: 0.2, maxOutputTokens: 4096 },
+        generationConfig: {
+            temperature: 0.05,
+            maxOutputTokens: 8192,
+        },
+        preferredModel: precisionMode ? 'models/gemini-4-neon' : null,
     });
 
     if (!answer) throw new Error('AI로부터 빈 응답을 받았습니다.');
@@ -699,5 +836,6 @@ ${question}`;
     return {
         answer: answer.trim(),
         modelUsed,
+        usedRawCrossCheck: hasRawText,
     };
 }
