@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { DEFAULT_GEMINI_MODEL } from '../utils/geminiModels.js';
 import {
     MessagesSquare,
     Upload,
@@ -142,8 +143,8 @@ export default function InterviewCascadeView({ apiKey, llmProvider, omniRouteMod
             return;
         }
 
-        const validKey = (apiKey || '').split(',').map(k => k.trim()).find(k => k.startsWith('AIza') || k.startsWith('AQ.'));
-        if (!validKey) {
+        const hasValidKey = (apiKey || '').split(',').map(k => k.trim()).some(k => k.startsWith('AIza') || k.startsWith('AQ.'));
+        if (!hasValidKey) {
             showToast('Gemini API 키가 필요합니다. 상단 헤더의 설정창에서 API 키를 입력해 주세요.', 'error');
             return;
         }
@@ -154,8 +155,8 @@ export default function InterviewCascadeView({ apiKey, llmProvider, omniRouteMod
         try {
             const result = await runInterviewCascadePipeline({
                 interviewFiles,
-                apiKey: validKey,
-                modelId: omniRouteModel && omniRouteModel !== 'auto' ? omniRouteModel : 'gemini-2.5-flash',
+                apiKey,
+                modelId: (omniRouteModel && omniRouteModel.startsWith('gemini-')) ? omniRouteModel : DEFAULT_GEMINI_MODEL,
                 onProgress: (p) => setProgress(p)
             });
 

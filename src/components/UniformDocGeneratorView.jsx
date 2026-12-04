@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from '../utils/geminiModels.js';
 import {
     Layers,
     FileSpreadsheet,
@@ -441,73 +442,16 @@ export default function UniformDocGeneratorView({ apiKey, llmProvider, omniRoute
   }
 }`;
 
-            const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean);
-            const normalizedModel = 'models/gemini-2.5-flash';
-            const reqContents = [{ role: 'user', parts: [{ text: prompt }] }];
-            const reqGenConfig = { temperature: 0.2, responseMimeType: 'application/json' };
+            const { data: resData } = await callGeminiWithFallback({
+                apiKey,
+                modelId: DEFAULT_GEMINI_MODEL,
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+            });
 
-            let jsonText = '';
-            let lastErrMsg = '';
-
-            for (const currentKey of keys) {
-                let resData = null;
-                let shouldFallbackDirect = false;
-
-                try {
-                    const response = await fetch('/api/gemini-proxy', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            apiKey: currentKey,
-                            modelId: normalizedModel,
-                            contents: reqContents,
-                            generationConfig: reqGenConfig
-                        })
-                    });
-
-                    if (response.ok) {
-                        resData = await response.json();
-                    } else if (response.status === 404) {
-                        shouldFallbackDirect = true;
-                    } else {
-                        lastErrMsg = `프록시 오류 (HTTP ${response.status})`;
-                        if (response.status === 429 || response.status === 401 || response.status === 403) {
-                            continue;
-                        }
-                        shouldFallbackDirect = true;
-                    }
-                } catch {
-                    shouldFallbackDirect = true;
-                }
-
-                if (!resData && shouldFallbackDirect) {
-                    const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
-                    const directRes = await fetch(directUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': currentKey },
-                        body: JSON.stringify({
-                            contents: reqContents,
-                            generationConfig: reqGenConfig
-                        })
-                    });
-                    if (directRes.ok) {
-                        resData = await directRes.json();
-                    } else {
-                        lastErrMsg = `Gemini API 오류 (HTTP ${directRes.status})`;
-                        if (directRes.status === 429 || directRes.status === 401 || directRes.status === 403) {
-                            continue;
-                        }
-                    }
-                }
-
-                if (resData) {
-                    jsonText = resData.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                    if (jsonText) break;
-                }
-            }
-
+            const jsonText = resData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
             if (!jsonText) {
-                throw new Error(lastErrMsg || 'Gemini AI로부터 응답을 받지 못했습니다.');
+                throw new Error('Gemini AI로부터 응답을 받지 못했습니다.');
             }
 
             const cleaned = jsonText.replace(/```json/gi, '').replace(/```/g, '').trim();

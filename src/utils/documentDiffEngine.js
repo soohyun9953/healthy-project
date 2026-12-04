@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
+import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
 
 /**
  * 두 문자열 사이의 유사도 계산 (Levenshtein Distance 기반 0.0 ~ 1.0)
@@ -552,45 +553,36 @@ ${sampleChanges}
 4. 마크다운 형식으로 작성`;
 
     try {
-        let endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-        let headers = { 'Content-Type': 'application/json' };
-        let body = {};
-
         if (llmProvider === 'omniroute') {
-            endpoint = 'https://api.omniroute.ai/v1/chat/completions';
-            headers['Authorization'] = `Bearer ${String(apiKey || '').split(',')[0]?.trim()}`;
-            body = {
-                model: omniRouteModel === 'auto' ? 'gemini-2.5-flash' : omniRouteModel,
-                messages: [{ role: 'user', content: prompt }],
-                temperature: 0.2
-            };
-        } else {
-            const firstKey = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean)[0] || '';
-            headers['x-goog-api-key'] = firstKey;
-            body = {
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }
-            };
+            const res = await fetch('https://api.omniroute.ai/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${String(apiKey || '').split(',')[0]?.trim()}`
+                },
+                body: JSON.stringify({
+                    model: omniRouteModel === 'auto' ? DEFAULT_GEMINI_MODEL : omniRouteModel,
+                    messages: [{ role: 'user', content: prompt }],
+                    temperature: 0.2
+                })
+            });
+
+            if (!res.ok) {
+                console.warn('AI Diff Summary API 호출 실패:', res.statusText);
+                return null;
+            }
+            const data = await res.json();
+            return (data?.choices?.[0]?.message?.content || '').trim() || null;
         }
 
-        const res = await fetch(endpoint, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(body)
+        const { data } = await callGeminiWithFallback({
+            apiKey,
+            modelId: DEFAULT_GEMINI_MODEL,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }
         });
 
-        if (!res.ok) {
-            console.warn('AI Diff Summary API 호출 실패:', res.statusText);
-            return null;
-        }
-
-        const data = await res.json();
-        let summaryText = '';
-        if (llmProvider === 'omniroute') {
-            summaryText = data?.choices?.[0]?.message?.content || '';
-        } else {
-            summaryText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        }
+        const summaryText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         return summaryText.trim() || null;
     } catch (e) {
         console.warn('generateAiDiffSummary 에러:', e);

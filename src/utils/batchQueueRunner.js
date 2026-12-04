@@ -15,6 +15,7 @@ import {
 } from './ssotValidator.js';
 import { loadDesignTokens } from './designTokens.js';
 import { searchRagHybrid, formatTopChunksForPrompt } from './clientRagIndexer.js';
+import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
 
 export const BATCH_ITEM_STATUS = {
     PENDING: 'PENDING',         // 대기중
@@ -114,74 +115,13 @@ ${ragContext ? `\n반드시 아래 제공된 [지침 기준문서 / RAG 지식�
 
     const generationConfig = { temperature: 0.1, responseMimeType: 'application/json' };
 
-    const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean);
-    const normalizedModel = String(modelId || 'gemini-2.5-flash').startsWith('models/')
-        ? modelId
-        : `models/${modelId || 'gemini-2.5-flash'}`;
-
     return await executeWithBackoff(async () => {
-        let responseData = null;
-        let lastError = null;
-
-        for (const cleanKey of keys) {
-            let shouldFallbackDirect = false;
-
-            // 1차 프록시 호출
-            try {
-                const proxyRes = await fetch('/api/gemini-proxy', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ apiKey: cleanKey, modelId: normalizedModel, contents, generationConfig })
-                });
-                if (proxyRes.ok) {
-                    responseData = await proxyRes.json();
-                } else if (proxyRes.status === 429) {
-                    const err = new Error('HTTP 429 Too Many Requests');
-                    err.status = 429;
-                    lastError = err;
-                    continue;
-                } else if (proxyRes.status === 401 || proxyRes.status === 403) {
-                    const err = new Error(`Gemini API 인증 오류: ${proxyRes.status}`);
-                    err.status = proxyRes.status;
-                    lastError = err;
-                    continue;
-                } else {
-                    shouldFallbackDirect = true;
-                }
-            } catch {
-                shouldFallbackDirect = true;
-            }
-
-            // 2차 직접 엔드포인트 호출 (헤더 기반 키 전달)
-            if (!responseData && shouldFallbackDirect) {
-                const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
-                const directRes = await fetch(directUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-goog-api-key': cleanKey
-                    },
-                    body: JSON.stringify({ contents, generationConfig })
-                });
-                if (directRes.ok) {
-                    responseData = await directRes.json();
-                } else {
-                    const err = new Error(`Gemini API 에러: ${directRes.status}`);
-                    err.status = directRes.status;
-                    lastError = err;
-                    if (directRes.status === 429 || directRes.status === 401 || directRes.status === 403) {
-                        continue;
-                    }
-                    throw err;
-                }
-            }
-
-            if (responseData) break;
-        }
-
-        if (!responseData && lastError) {
-            throw lastError;
-        }
+        const { data: responseData } = await callGeminiWithFallback({
+            apiKey,
+            modelId: modelId || DEFAULT_GEMINI_MODEL,
+            contents,
+            generationConfig
+        });
 
         const rawText = responseData?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
         const cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -200,7 +140,7 @@ export class BatchQueueRunner {
     constructor(options = {}) {
         this.concurrency = options.concurrency || 2;
         this.apiKey = options.apiKey || '';
-        this.modelId = options.modelId || 'gemini-2.5-flash';
+        this.modelId = options.modelId || DEFAULT_GEMINI_MODEL;
         this.masterData = options.masterData || loadSSOTData();
         this.useAiCheck = options.useAiCheck ?? true;
         this.useRagContext = options.useRagContext ?? true;

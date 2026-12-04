@@ -207,7 +207,7 @@ function mergeResults(res1, res2, isTypoMode, partNumber = 2) {
 async function analyze_with_omniroute(prompt, model = 'auto', onProgress, systemPrompt = '', userInputData = '', raw_artifact_text = '') {
     const candidate_models = (model && model !== 'auto') 
         ? [model] 
-        : ['gemini-2.5-flash', 'gemini-2.0-flash', 'gpt-4o-mini'];
+        : ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gpt-4o-mini'];
 
     let last_error = null;
     let best_result = null;

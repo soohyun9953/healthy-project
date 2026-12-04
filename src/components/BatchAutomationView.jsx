@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { DEFAULT_GEMINI_MODEL } from '../utils/geminiModels.js';
 import {
     Workflow,
     Upload,
@@ -94,12 +95,12 @@ export default function BatchAutomationView({ apiKey, llmProvider, omniRouteMode
     // ── 2. 배치 러너 초기화 ─────────────────────────────────────────
     useEffect(() => {
         const masterData = loadSSOTData();
-        const validKey = (apiKey || '').split(',').map(k => k.trim()).find(k => k.startsWith('AIza') || k.startsWith('AQ.'));
+        const hasValidKey = (apiKey || '').split(',').map(k => k.trim()).some(k => k.startsWith('AIza') || k.startsWith('AQ.'));
 
         runnerRef.current = new BatchQueueRunner({
             concurrency,
-            apiKey: validKey || '',
-            modelId: omniRouteModel && omniRouteModel !== 'auto' ? omniRouteModel : 'gemini-2.5-flash',
+            apiKey: hasValidKey ? apiKey : '',
+            modelId: (omniRouteModel && omniRouteModel.startsWith('gemini-')) ? omniRouteModel : DEFAULT_GEMINI_MODEL,
             masterData,
             useAiCheck,
             useRagContext,

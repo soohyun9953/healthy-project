@@ -59,7 +59,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 
-const APP_VERSION = 'v2.28.28';
+const APP_VERSION = 'v2.28.29';
 const APP_LAST_UPDATE = '2026.12.04';
 
 const safeParseJson = (raw, fallback = {}) => {
@@ -931,7 +931,7 @@ function App() {
                       <label style={{ fontSize: '11px', color: 'var(--text-muted)' }}>OmniRoute 모델 선택 (대시보드에서 추가한 모델명):</label>
                       <div style={{ display: 'flex', gap: '6px' }}>
                         <select
-                          value={['auto', 'claude-3-5-sonnet', 'gpt-4o', 'gpt-4o-mini', 'gemini-2.5-flash', 'gemini-2.0-flash', 'qwen/qwen-2.5-72b-instruct'].includes(omniRouteModel) ? omniRouteModel : 'custom'}
+                          value={['auto', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'claude-3-5-sonnet', 'gpt-4o', 'gpt-4o-mini', 'qwen/qwen-2.5-72b-instruct'].includes(omniRouteModel) ? omniRouteModel : 'custom'}
                           onChange={(e) => { if (e.target.value !== 'custom') setOmniRouteModel(e.target.value); }}
                           style={{
                             flex: 1,
@@ -946,11 +946,13 @@ function App() {
                           }}
                         >
                           <option value="auto" style={{ background: '#0f172a', color: '#e2e8f0' }}>🔀 auto (★ 추천: OmniRoute 자동 선택)</option>
+                          <option value="gemini-3.8-flash" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-3.8-flash (Google 최신 권장)</option>
+                          <option value="gemini-3.6-flash" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-3.6-flash (Google 안정 고속)</option>
+                          <option value="gemini-4-hydrogen" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-4-hydrogen (Google 4세대 고속)</option>
+                          <option value="gemini-3.5-flash-lite" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-3.5-flash-lite (Google 경량)</option>
                           <option value="claude-3-5-sonnet" style={{ background: '#0f172a', color: '#e2e8f0' }}>claude-3-5-sonnet (Anthropic)</option>
                           <option value="gpt-4o" style={{ background: '#0f172a', color: '#e2e8f0' }}>gpt-4o (OpenAI)</option>
                           <option value="gpt-4o-mini" style={{ background: '#0f172a', color: '#e2e8f0' }}>gpt-4o-mini (OpenAI 경량)</option>
-                          <option value="gemini-2.5-flash" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-2.5-flash (Google 최신)</option>
-                          <option value="gemini-2.0-flash" style={{ background: '#0f172a', color: '#e2e8f0' }}>gemini-2.0-flash (Google)</option>
                           <option value="qwen/qwen-2.5-72b-instruct" style={{ background: '#0f172a', color: '#e2e8f0' }}>qwen-2.5-72b (Alibaba 무료)</option>
                           <option value="custom" style={{ background: '#0f172a', color: '#e2e8f0' }}>-- 직접 입력 --</option>
                         </select>

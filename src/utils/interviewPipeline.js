@@ -6,6 +6,7 @@ import { saveAs } from 'file-saver';
 import { extractStructuredFileContent, getFileExtension } from './fileExtractor.js';
 import { loadDesignTokens } from './designTokens.js';
 import { loadSSOTData, saveSSOTData } from './ssotValidator.js';
+import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
 
 // ── 1. 파일명 메타데이터 자동 추출기 ────────────────────────────────
 export function parseInterviewFileMeta(filename) {
@@ -95,7 +96,7 @@ export async function extractMultipleInterviewFiles(fileList) {
 export async function runInterviewCascadePipeline({
     interviewFiles,
     apiKey,
-    modelId = 'gemini-2.5-flash',
+    modelId = DEFAULT_GEMINI_MODEL,
     onProgress = () => {}
 }) {
     if (!interviewFiles || interviewFiles.length === 0) {
@@ -175,61 +176,15 @@ ${snippet}
 
     onProgress({ percent: 65, message: 'AI 응답 수신 및 구조화 데이터 정규화 중...' });
 
-    let responseData = null;
     const contents = [{ role: 'user', parts: [{ text: `${systemPrompt}\n\n[입력 회의록 원문 데이터]:\n${documentsContext}` }] }];
     const generationConfig = { temperature: 0.1, responseMimeType: 'application/json' };
-    const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean);
-    const normalizedModel = String(modelId || 'gemini-2.5-flash').startsWith('models/')
-        ? modelId
-        : `models/${modelId || 'gemini-2.5-flash'}`;
-    let lastStatus = null;
 
-    for (const currentKey of keys) {
-        let shouldFallbackDirect = false;
-
-        // 1차: 서버 프록시
-        try {
-            const proxyRes = await fetch('/api/gemini-proxy', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ apiKey: currentKey, modelId: normalizedModel, contents, generationConfig })
-            });
-            if (proxyRes.ok) {
-                responseData = await proxyRes.json();
-            } else if (proxyRes.status === 429 || proxyRes.status === 401 || proxyRes.status === 403) {
-                lastStatus = proxyRes.status;
-                continue;
-            } else {
-                shouldFallbackDirect = true;
-            }
-        } catch {
-            shouldFallbackDirect = true;
-        }
-
-        // 2차: 직접 호출 폴백
-        if (!responseData && shouldFallbackDirect) {
-            const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
-            const directRes = await fetch(directUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': currentKey },
-                body: JSON.stringify({ contents, generationConfig })
-            });
-            if (directRes.ok) {
-                responseData = await directRes.json();
-            } else {
-                lastStatus = directRes.status;
-                if (directRes.status === 429 || directRes.status === 401 || directRes.status === 403) {
-                    continue;
-                }
-            }
-        }
-
-        if (responseData) break;
-    }
-
-    if (!responseData && lastStatus) {
-        throw new Error(`Gemini API 호출에 실패했습니다 (HTTP ${lastStatus}). API 키 및 할당량을 확인해 주세요.`);
-    }
+    const { data: responseData } = await callGeminiWithFallback({
+        apiKey,
+        modelId: modelId || DEFAULT_GEMINI_MODEL,
+        contents,
+        generationConfig
+    });
 
     onProgress({ percent: 90, message: '연쇄 산출물 파이프라인 데이터 결합 중...' });
 

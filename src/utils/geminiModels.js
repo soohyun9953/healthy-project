@@ -1,16 +1,197 @@
 /**
  * geminiModels.js
- * Gemini API 모델 목록 공통 상수 파일
+ * Gemini API 모델 목록 및 공통 자동 폴백 호출 모듈
  *
- * - 1순위(FALLBACK_MODELS[0]): models/gemini-2.5-flash (표준 고성능 모델)
- * - 오류 발생 시 다음 모델로 자동 전환되는 Fallback 구조에 사용됩니다.
- * - 모델 추가/변경 시 이 파일만 수정하면 전체 앱에 반영됩니다.
+ * - 1순위(FALLBACK_MODELS[0]): models/gemini-3.8-flash (최신 고성능 표준)
+ * - 2순위: models/gemini-3.6-flash (안정 고속 표준)
+ * - 3순위: models/gemini-4-hydrogen (최신 4세대 고속·JSON 추출)
+ * - 4순위: models/gemini-3.5-flash-lite (초고속 경량)
+ * - 5순위: models/gemini-2.5-flash-lite (레거시 경량 안전망)
+ *
+ * 종료된 모델(gemini-1.5-*, gemini-2.0-*) 및 Deprecated 자동우회 모델(gemini-2.5-flash)은
+ * 기본 목록에서 제외했습니다. (최종 업데이트: 2026-12-04)
  */
 
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+
 export const FALLBACK_MODELS = [
-    "models/gemini-2.5-flash",          // 1순위: 최신 고성능 표준 모델 (안정적 & 빠른 응답)
-    "models/gemini-2.5-flash-lite",     // 2순위: 최신 경량 고속 모델
-    "models/gemini-2.0-flash",          // 3순위: 2.0 세대 표준 Flash 모델
-    "models/gemini-2.0-flash-lite",     // 4순위: 2.0 세대 경량 Flash Lite 모델
+    "models/gemini-3.8-flash",
+    "models/gemini-3.6-flash",
+    "models/gemini-4-hydrogen",
+    "models/gemini-3.5-flash-lite",
+    "models/gemini-2.5-flash-lite",
 ];
 
+export const SELECTABLE_GEMINI_MODELS = [
+    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (권장 · 고성능)" },
+    { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (안정 · 고속)" },
+    { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (4세대 · 고속)" },
+    { id: "gemini-4-neon", label: "Gemini 4 Neon (4세대 · 심층 분석)" },
+    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (초고속 · 경량)" },
+    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (레거시 경량)" },
+];
+
+export function normalizeGeminiModelId(modelId) {
+    const raw = String(modelId || DEFAULT_GEMINI_MODEL).trim();
+    if (!raw || raw === "auto") return FALLBACK_MODELS[0];
+    return raw.startsWith("models/") ? raw : `models/${raw}`;
+}
+
+/**
+ * 지정 모델을 최우선으로 두고, 실패 시 FALLBACK_MODELS 순으로 중복 없이 이어 붙인 폴백 체인 반환.
+ */
+export function buildModelFallbackChain(preferredModel) {
+    const first = normalizeGeminiModelId(preferredModel);
+    const chain = [first];
+    for (const m of FALLBACK_MODELS) {
+        if (!chain.includes(m)) chain.push(m);
+    }
+    return chain;
+}
+
+function recordGeminiUsageSafe(modelId) {
+    if (typeof window === "undefined" || typeof localStorage === "undefined") return;
+    try {
+        const usage = JSON.parse(localStorage.getItem("gemini_model_usage") || "{}");
+        usage[modelId] = (usage[modelId] || 0) + 1;
+        localStorage.setItem("gemini_model_usage", JSON.stringify(usage));
+        window.dispatchEvent(new CustomEvent("gemini_usage_updated"));
+    } catch {
+        // 스토리지 비활성/손상 환경 무시
+    }
+}
+
+async function fetchWithOptionalTimeout(url, options, timeoutMs) {
+    if (!timeoutMs || timeoutMs <= 0) return fetch(url, options);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
+ * 다중 API 키 순환 + 다중 모델 자동 폴백 + 서버 프록시 우선(/api/gemini-proxy) 공통 호출기.
+ * - 한 모델이 404/400/429/5xx 또는 네트워크 오류로 실패하면 자동으로 다음 키/다음 모델로 전환한다.
+ * - 어떤 경로에서도 API 키를 URL 쿼리스트링(?key=)에 싣지 않는다.
+ */
+export async function callGeminiWithFallback({
+    apiKey,
+    modelId = DEFAULT_GEMINI_MODEL,
+    contents,
+    generationConfig = { temperature: 0.1 },
+    timeoutMs = 0,
+}) {
+    const keys = String(apiKey || "")
+        .split(",")
+        .map((k) => k.trim())
+        .filter((k) => k.startsWith("AIza") || k.startsWith("AQ."));
+
+    if (keys.length === 0) {
+        const err = new Error("유효한 Gemini API 키가 없습니다. 설정창에서 API 키를 입력해 주세요.");
+        err.status = 401;
+        throw err;
+    }
+
+    const modelChain = buildModelFallbackChain(modelId);
+    let lastError = null;
+    let proxyUnavailable = false;
+
+    for (const currentModel of modelChain) {
+        for (const currentKey of keys) {
+            let response = null;
+            let shouldFallbackDirect = proxyUnavailable;
+
+            // 1차: 서버 프록시 (/api/gemini-proxy)
+            if (!proxyUnavailable) {
+                try {
+                    const proxyRes = await fetchWithOptionalTimeout(
+                        "/api/gemini-proxy",
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                apiKey: currentKey,
+                                modelId: currentModel,
+                                contents,
+                                generationConfig,
+                            }),
+                        },
+                        timeoutMs
+                    );
+
+                    if (proxyRes.status === 404) {
+                        proxyUnavailable = true;
+                        shouldFallbackDirect = true;
+                    } else {
+                        response = proxyRes;
+                    }
+                } catch {
+                    shouldFallbackDirect = true;
+                }
+            }
+
+            // 2차: 직접 호출 폴백 (x-goog-api-key 헤더 사용)
+            if (!response && shouldFallbackDirect) {
+                try {
+                    const directUrl = `https://generativelanguage.googleapis.com/v1beta/${currentModel}:generateContent`;
+                    response = await fetchWithOptionalTimeout(
+                        directUrl,
+                        {
+                            method: "POST",
+                            headers: {
+                                "Content-Type": "application/json",
+                                "x-goog-api-key": currentKey,
+                            },
+                            body: JSON.stringify({ contents, generationConfig }),
+                        },
+                        timeoutMs
+                    );
+                } catch (netErr) {
+                    lastError = netErr;
+                    continue;
+                }
+            }
+
+            if (!response) continue;
+
+            if (response.ok) {
+                const data = await response.json();
+                recordGeminiUsageSafe(currentModel);
+                return { data, model: currentModel };
+            }
+
+            let errDetail = "";
+            try {
+                const errJson = await response.json();
+                errDetail = errJson?.error?.message || "";
+            } catch {
+                // ignore non-json error body
+            }
+
+            const err = new Error(
+                errDetail || `Gemini API 호출 실패 (${currentModel.split("/").pop()}, HTTP ${response.status})`
+            );
+            err.status = response.status;
+            lastError = err;
+
+            const isAuthOrQuotaError =
+                response.status === 429 || response.status === 401 || response.status === 403;
+
+            if (isAuthOrQuotaError) {
+                // 현재 모델에서 다음 API 키 시도; 키를 모두 소진하면 외부 루프가 다음 모델로 전환
+                continue;
+            }
+
+            // 404/400/5xx 등 모델 자체 오류 → 같은 모델에 다른 키를 재시도하지 않고 즉시 다음 모델로 전환
+            console.warn(
+                `[Gemini Fallback] ${currentModel} 실패 (HTTP ${response.status}) → 다음 모델로 자동 전환`
+            );
+            break;
+        }
+    }
+
+    throw lastError || new Error("모든 Gemini 모델 호출에 실패했습니다.");
+}

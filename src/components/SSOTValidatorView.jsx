@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { DEFAULT_GEMINI_MODEL, SELECTABLE_GEMINI_MODELS } from '../utils/geminiModels.js';
 import {
     FileCheck2,
     Upload,
@@ -110,7 +111,7 @@ export default function SSOTValidatorView({ apiKey, llmProvider, omniRouteModel 
     const [inspectionScope, setInspectionScope] = useState('unit'); // 'unit' (단위 산출물/특정 장표) | 'full' (종합 제안서/최종보고서)
     const [runStage1, setRunStage1] = useState(true);
     const [runStage2, setRunStage2] = useState(false);
-    const [selectedModel, setSelectedModel] = useState('gemini-2.5-flash');
+    const [selectedModel, setSelectedModel] = useState(DEFAULT_GEMINI_MODEL);
 
     // AI 진행 상태
     const [aiProgress, setAiProgress] = useState({ current: 0, total: 0, percent: 0, message: '' });
@@ -1916,10 +1917,9 @@ export default function SSOTValidatorView({ apiKey, llmProvider, omniRouteModel 
                                     onChange={(e) => setSelectedModel(e.target.value)}
                                     style={{ padding: '3px 8px', borderRadius: '4px', background: 'rgba(0,0,0,0.4)', border: '1px solid var(--panel-border)', color: '#a855f7', fontSize: '11.5px', fontWeight: 600 }}
                                 >
-                                    <option value="gemini-2.5-flash">Gemini 2.5 Flash (권장)</option>
-                                    <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
-                                    <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
-                                    <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
+                                    {SELECTABLE_GEMINI_MODELS.map((m) => (
+                                        <option key={m.id} value={m.id}>{m.label}</option>
+                                    ))}
                                 </select>
                             )}
                         </div>

@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { extractStructuredFileContent } from '../utils/fileExtractor.js';
 import { pptValidatorHistoryDB } from '../utils/pptValidatorHistoryDB.js';
+import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from '../utils/geminiModels.js';
 import { 
   FileUp, 
   ShieldAlert, 
@@ -433,7 +434,8 @@ const call_gemini_ai_typos_chunk = async (file_name, slides_text_map, key, llmPr
 [검토할 슬라이드 텍스트]
 ${document_content}`;
 
-  let response;
+  let res_json;
+  let text_response = '';
   if (llmProvider === 'omniroute') {
     const omni_key = localStorage.getItem('omniroute_api_key') || '';
     const gemini_key = (localStorage.getItem('gemini_api_key') || '').split(',')[0]?.trim();
@@ -448,7 +450,7 @@ ${document_content}`;
       headers['x-api-key'] = gemini_key;
     }
 
-    response = await fetch(`http://localhost:20128/v1/chat/completions`, {
+    const response = await fetch(`http://localhost:20128/v1/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -459,34 +461,25 @@ ${document_content}`;
         response_format: { type: 'json_object' }
       })
     });
-  } else {
-    const cleanKey = String(key || '').split(',')[0]?.trim();
-    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': cleanKey
-      },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json'
-        }
-      })
-    });
-  }
 
-  if (!response.ok) {
-    const err_text = await response.text();
-    throw new Error(`AI API 호출 실패: ${err_text}`);
-  }
+    if (!response.ok) {
+      const err_text = await response.text();
+      throw new Error(`AI API 호출 실패: ${err_text}`);
+    }
 
-  const res_json = await response.json();
-  let text_response = '';
-  if (llmProvider === 'omniroute') {
+    res_json = await response.json();
     text_response = res_json.choices[0].message.content;
   } else {
-    text_response = res_json.candidates[0].content.parts[0].text;
+    const { data } = await callGeminiWithFallback({
+      apiKey: key,
+      modelId: DEFAULT_GEMINI_MODEL,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json'
+      }
+    });
+    res_json = data;
+    text_response = res_json.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
   }
   
   try {

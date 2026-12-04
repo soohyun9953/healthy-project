@@ -11,6 +11,7 @@ import {
     parseCsvRows, parseSynonymCsv, parseManualEntries
 } from './rtmEvidenceEngine.js';
 import DEFAULT_RTM_MATCHING_CONFIG from '../config/rtmMatchingConfig.json';
+import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
 
 export { DEFAULT_RTM_MATCHING_CONFIG };
 
@@ -1348,7 +1349,7 @@ export async function runStage2AIValidation({
     fileContent,
     masterData,
     apiKey,
-    modelId = 'gemini-2.5-flash',
+    modelId = DEFAULT_GEMINI_MODEL,
     onProgress = () => {}
 }) {
     const { text } = fileContent;
@@ -1453,7 +1454,7 @@ ${chunkText}
     return aiIssues;
 }
 
-// ── Gemini Proxy 호출 헬퍼 (/api/gemini-proxy) ──────────────────
+// ── Gemini Proxy 호출 헬퍼 (/api/gemini-proxy + 다중 키·모델 자동 폴백) ────────
 async function callGeminiProxyWithJson({ apiKey, modelId, prompt, chunkIndex }) {
     const contents = [{ role: 'user', parts: [{ text: prompt }] }];
     const generationConfig = {
@@ -1461,79 +1462,14 @@ async function callGeminiProxyWithJson({ apiKey, modelId, prompt, chunkIndex }) 
         responseMimeType: 'application/json'
     };
 
-    let responseData = null;
-    const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(Boolean);
-    const normalizedModel = String(modelId || 'gemini-2.5-flash').startsWith('models/')
-        ? modelId
-        : `models/${modelId || 'gemini-2.5-flash'}`;
-    let lastError = null;
-
-    for (const currentKey of keys) {
-        let shouldFallbackDirect = false;
-
-        // 1차: 서버 프록시 (/api/gemini-proxy) 시도
-        try {
-            const proxyRes = await fetch('/api/gemini-proxy', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    apiKey: currentKey,
-                    modelId: normalizedModel,
-                    contents,
-                    generationConfig
-                })
-            });
-
-            if (proxyRes.ok) {
-                responseData = await proxyRes.json();
-            } else if (proxyRes.status === 404) {
-                shouldFallbackDirect = true;
-            } else if (proxyRes.status === 429 || proxyRes.status === 401 || proxyRes.status === 403) {
-                const errText = await proxyRes.text();
-                console.warn(`프록시 응답 에러 (${proxyRes.status}):`, errText);
-                lastError = new Error(`Gemini API 호출 실패 (HTTP ${proxyRes.status})`);
-                continue;
-            } else {
-                const errText = await proxyRes.text();
-                console.warn(`프록시 응답 에러 (${proxyRes.status}):`, errText);
-                shouldFallbackDirect = true;
-            }
-        } catch {
-            // 프록시 미배포 환경 시 직접 호출 폴백
-            shouldFallbackDirect = true;
-        }
-
-        // 2차: 직접 엔드포인트 폴백
-        if (!responseData && shouldFallbackDirect) {
-            const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
-            const directRes = await fetch(directUrl, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-goog-api-key': currentKey
-                },
-                body: JSON.stringify({
-                    contents,
-                    generationConfig
-                })
-            });
-
-            if (directRes.ok) {
-                responseData = await directRes.json();
-            } else {
-                lastError = new Error(`Gemini API 호출 실패 (HTTP ${directRes.status})`);
-                if (directRes.status === 429 || directRes.status === 401 || directRes.status === 403) {
-                    continue;
-                }
-                throw lastError;
-            }
-        }
-
-        if (responseData) break;
-    }
+    const { data: responseData } = await callGeminiWithFallback({
+        apiKey,
+        modelId: modelId || DEFAULT_GEMINI_MODEL,
+        contents,
+        generationConfig
+    });
 
     if (!responseData) {
-        if (lastError) throw lastError;
         return [];
     }
 
@@ -4474,7 +4410,7 @@ export async function extractRfpWithAI({
     text,
     tables = [],
     apiKey,
-    modelId = 'gemini-2.5-flash',
+    modelId = DEFAULT_GEMINI_MODEL,
     onProgress = () => {}
 }) {
     onProgress({ percent: 20, message: 'RFP 핵심 요약 및 요구사항 표 데이터 선별 중...' });
@@ -4596,7 +4532,7 @@ export async function parseRfpContent({
     text,
     tables = [],
     apiKey = '',
-    modelId = 'gemini-2.5-flash',
+    modelId = DEFAULT_GEMINI_MODEL,
     useAI = false,
     onProgress = () => {}
 }) {
