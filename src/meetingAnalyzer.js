@@ -5,12 +5,12 @@
 
 import { FALLBACK_MODELS, buildModelFallbackChain } from './utils/geminiModels.js';
 
-// 초고속 1회 통합 분석 상한 (약 5시간 분량 녹취록까지 단일 호출로 15~30초 내 처리)
+// 초고속 1회 통합 분석 상한 (약 5시간 분량 녹취록까지 단일 호출로 5~15초 내 처리)
 const MAX_FAST_SINGLE_PASS_CHARS = 120000;
 // 초대형 문서(>12만 자) 초고속 병렬 요약 시 청크 크기
 const MAX_FAST_CHUNK_CHARS = 40000;
-// 선택 옵션(발언록 AI 문장 교정) 활성화 시 청크 크기 (기존 8,000자 -> 16,000자 + 병렬 처리)
-const MAX_AI_REWRITE_CHUNK_CHARS = 16000;
+// 선택 옵션(발언록 AI 문장 교정) 활성화 시 청크 크기 (10,000자 단위 최대 4병렬 처리)
+const MAX_AI_REWRITE_CHUNK_CHARS = 10000;
 
 // ── 사용량 기록 ──────────────────────────────
 function recordUsage(modelName) {
@@ -66,7 +66,9 @@ export async function callGeminiWithFallback(keys, contents, {
         }
 
         const effectiveGenConfig = { ...generationConfig };
-        const supportsThinkingLevel = /gemini-(3|4)/i.test(modelId);
+        // gemini-3.5-flash-lite는 기본 minimal thinking으로 최고 속도이므로 불필요한 thinkingLevel 주입 제외
+        const isLiteModel = /flash-lite/i.test(modelId);
+        const supportsThinkingLevel = /gemini-(3|4)/i.test(modelId) && !isLiteModel;
         if (thinkingLevel && supportsThinkingLevel && !disableThinkingForCurrentModel && !effectiveGenConfig.thinkingConfig) {
             effectiveGenConfig.thinkingConfig = { thinkingLevel };
         }
@@ -764,7 +766,7 @@ async function analyzeSingleChunk(text, keys, terminology, onProgress) {
 
 // ── 청크 분할 병렬 경로 (AI 발언록 교정 포함, 긴 텍스트: 병렬 구간 정제 → 종합) ──
 async function analyzeChunkedText(chunks, keys, terminology, onProgress) {
-    const concurrency = Math.min(3, Math.max(2, keys.length));
+    const concurrency = Math.min(4, Math.max(2, keys.length * 2));
     let completed = 0;
     if (onProgress) onProgress(`AI 발언록 교정 모드: ${chunks.length}개 구간을 동시 ${concurrency}구간씩 병렬 처리합니다...`);
 

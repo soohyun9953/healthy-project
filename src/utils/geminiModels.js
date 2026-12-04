@@ -2,32 +2,32 @@
  * geminiModels.js
  * Gemini API 모델 목록 및 공통 자동 폴백 호출 모듈
  *
- * - 1순위(FALLBACK_MODELS[0]): models/gemini-3.8-flash (최신 고성능 표준)
- * - 2순위: models/gemini-3.6-flash (안정 고속 표준)
- * - 3순위: models/gemini-4-hydrogen (최신 4세대 고속·JSON 추출)
- * - 4순위: models/gemini-3.5-flash-lite (초고속 경량)
- * - 5순위: models/gemini-2.5-flash-lite (레거시 경량 안전망)
+ * - 1순위(FALLBACK_MODELS[0]): models/gemini-3.5-flash-lite (초고속·minimal thinking 기본, 기존 2.5-flash 자동우회 대상)
+ * - 2순위: models/gemini-2.5-flash-lite (초고속 경량 안전망)
+ * - 3순위: models/gemini-3.6-flash (안정 고속 표준)
+ * - 4순위: models/gemini-3.8-flash (고성능 추론 표준)
+ * - 5순위: models/gemini-4-hydrogen (최신 4세대 고속)
  *
- * 종료된 모델(gemini-1.5-*, gemini-2.0-*) 및 Deprecated 자동우회 모델(gemini-2.5-flash)은
- * 기본 목록에서 제외했습니다. (최종 업데이트: 2026-12-04)
+ * 종료된 모델(gemini-1.5-*, gemini-2.0-*) 및 Deprecated 모델(gemini-2.5-flash)은 제외.
+ * (최종 업데이트: 2026-12-04)
  */
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const FALLBACK_MODELS = [
-    "models/gemini-3.8-flash",
-    "models/gemini-3.6-flash",
-    "models/gemini-4-hydrogen",
     "models/gemini-3.5-flash-lite",
     "models/gemini-2.5-flash-lite",
+    "models/gemini-3.6-flash",
+    "models/gemini-3.8-flash",
+    "models/gemini-4-hydrogen",
 ];
 
 export const SELECTABLE_GEMINI_MODELS = [
-    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (권장 · 고성능)" },
-    { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (안정 · 고속)" },
+    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (권장 · 최고 속도)" },
+    { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (균형 · 고속)" },
+    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (고성능 · 심층)" },
     { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (4세대 · 고속)" },
-    { id: "gemini-4-neon", label: "Gemini 4 Neon (4세대 · 심층 분석)" },
-    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (초고속 · 경량)" },
+    { id: "gemini-4-neon", label: "Gemini 4 Neon (4세대 · 정밀 추론)" },
     { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (레거시 경량)" },
 ];
 

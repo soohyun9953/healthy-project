@@ -810,30 +810,59 @@ export default function MeetingMinutes({ apiKey }) {
               <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                 {textInput.length > 0 ? `현재 ${textInput.length.toLocaleString()} 글자 입력됨` : '문서 드래그앤드롭 지원'}
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <label
-                  title="체크 해제(기본): 발언록은 원문 그대로 즉시 파싱해 수치를 100% 보존하고 회의록만 1회 통합 분석합니다 (약 15~30초). 체크 시 AI가 모든 발언 문장을 문어체로 재작성하여 시간이 더 걸립니다."
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div
                   style={{
-                    display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer',
-                    fontSize: '11.5px', color: correctTranscriptWithAI ? '#fbbf24' : '#34d399',
-                    background: correctTranscriptWithAI ? 'rgba(245, 158, 11, 0.1)' : 'rgba(16, 185, 129, 0.1)',
-                    border: `1px solid ${correctTranscriptWithAI ? 'rgba(245, 158, 11, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`,
-                    borderRadius: '6px', padding: '4px 8px', fontWeight: 600
+                    display: 'inline-flex',
+                    background: 'rgba(15, 23, 42, 0.55)',
+                    border: '1px solid var(--glass-border)',
+                    borderRadius: '8px',
+                    padding: '2px',
+                    gap: '2px'
                   }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={correctTranscriptWithAI}
-                    onChange={(e) => setCorrectTranscriptWithAI(e.target.checked)}
-                    style={{ width: 'auto', margin: 0, accentColor: '#f59e0b' }}
-                  />
-                  {correctTranscriptWithAI ? '발언록 AI 문장 교정 포함 (시간 추가 소요)' : '⚡ 초고속 분석 (원문 즉시 파싱 · 1회 통합)'}
-                </label>
+                  <button
+                    type="button"
+                    onClick={() => setCorrectTranscriptWithAI(false)}
+                    title="발언록은 원문 그대로 즉시 파싱(수치 100% 보존)하고 회의록만 1회 통합 분석 (약 5~15초)"
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      background: !correctTranscriptWithAI ? 'rgba(16, 185, 129, 0.25)' : 'transparent',
+                      color: !correctTranscriptWithAI ? '#34d399' : 'var(--text-muted)',
+                      transition: 'all 0.15s'
+                    }}
+                  >
+                    ⚡ 초고속 분석 (추천)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCorrectTranscriptWithAI(true)}
+                    title="AI가 모든 발언록 문장까지 문어체로 교정합니다 (병렬 처리)"
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      background: correctTranscriptWithAI ? 'rgba(245, 158, 11, 0.22)' : 'transparent',
+                      color: correctTranscriptWithAI ? '#fbbf24' : 'var(--text-muted)',
+                      transition: 'all 0.15s'
+                    }}
+                  >
+                    ✨ 발언록 AI 교정
+                  </button>
+                </div>
                 <input ref={textFileInputRef} type="file" accept=".pdf,.txt,.md,.csv,.xlsx,.xls,.pptx,.hwpx,.json,.html,.xml"
                   style={{ display: 'none' }} onChange={(e) => e.target.files[0] && handleFileSelect(e.target.files[0])} />
                 <button
                   onClick={() => textFileInputRef.current?.click()}
-                  style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid var(--glass-border)', borderRadius: '6px', padding: '4px 8px', fontSize: '11px', color: 'var(--text-secondary)', cursor: 'pointer' }}
+                  style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid var(--glass-border)', borderRadius: '6px', padding: '5px 9px', fontSize: '11px', color: 'var(--text-secondary)', cursor: 'pointer' }}
                 >
                   문서 업로드
                 </button>
