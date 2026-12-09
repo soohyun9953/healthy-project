@@ -33,6 +33,7 @@ async function renderSlide(meta) {
 export default function PptDiagramTab({ apiKey, setErrorMsg, setSuccessMsg }) {
     const [mode, setMode] = useState('ai'); // ai | paste
     const [content, setContent] = useState('');
+    const [request, setRequest] = useState('');
     const [diagramType, setDiagramType] = useState('auto');
     const [slideCount, setSlideCount] = useState(1);
     const [badge, setBadge] = useState('');
@@ -77,7 +78,7 @@ export default function PptDiagramTab({ apiKey, setErrorMsg, setSuccessMsg }) {
     };
 
     const resetMsg = () => { setErrorMsg?.(null); setSuccessMsg?.(null); };
-    const prompt = () => buildDiagramPrompt({ content, diagramType, slideCount, badge: badge.trim(), source: source.trim() });
+    const prompt = () => buildDiagramPrompt({ content, request, diagramType, slideCount, badge: badge.trim(), source: source.trim() });
 
     const ingest = async (responseText) => {
         const { slides: metas, errors } = parseDiagramResponse(responseText);
@@ -145,7 +146,7 @@ export default function PptDiagramTab({ apiKey, setErrorMsg, setSuccessMsg }) {
         }
     };
 
-    const canGenerate = content.trim().length > 10 && !busy;
+    const canGenerate = (content.trim().length > 10 || request.trim().length > 10) && !busy;
     const hasKey = /(AIza|AQ\.)/.test(String(apiKey || ''));
 
     return (
@@ -191,6 +192,13 @@ export default function PptDiagramTab({ apiKey, setErrorMsg, setSuccessMsg }) {
                         placeholder={'다이어그램으로 표현할 보고서 내용(절·항 본문, 과제 설명, 추진 단계 등)을 붙여넣거나, 위에서 관련 PPT를 불러오세요.'}
                         style={{ ...input, resize: 'vertical', lineHeight: 1.6 }} />
                     <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{content.length.toLocaleString()}자</span>
+                    <label style={{ ...label, marginTop: '4px' }}>
+                        <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '13px' }}>다이어그램 작성 요청</span>
+                        <textarea data-testid="diagram-request" value={request} onChange={e => setRequest(e.target.value)} rows={4}
+                            placeholder={'어떤 내용을 어떻게 그릴지 적어 주세요.\n예) 첨부 PPT의 3단계 이행 로드맵을 연도별 타임라인으로 그려줘\n예) 현행 문제점 5개와 개선 방향을 As-Is/To-Be로 대비해줘\n예) 목표 아키텍처를 채널·서비스·데이터·인프라 4계층으로, 공통 데이터 허브를 강조해줘'}
+                            style={{ ...input, resize: 'vertical', lineHeight: 1.6, borderColor: request.trim() ? '#0ea5e9' : undefined }} />
+                        <span style={{ fontSize: '12px' }}>요청을 적으면 AI가 위 내용 중 관련 부분만 골라 요청대로 그립니다. 다이어그램 형태보다 요청이 우선합니다.</span>
+                    </label>
                 </section>
 
                 <section style={panel}>
