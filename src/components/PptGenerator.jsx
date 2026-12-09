@@ -9,6 +9,7 @@ import PptHwpxFusionTab from './PptHwpxFusionTab.jsx';
 import PptExcelMappingTab from './PptExcelMappingTab.jsx';
 import PptBatchEditTab from './PptBatchEditTab.jsx';
 import PptTocGeneratorTab from './PptTocGeneratorTab.jsx';
+import PptDiagramTab from './PptDiagramTab.jsx';
 
 export default function PptGenerator({ apiKey }) {
     const [activeTab, setActiveTab] = useState('batch_edit'); // 'batch_edit' as default
@@ -122,6 +123,20 @@ export default function PptGenerator({ apiKey }) {
                         PPT 목차 생성
                     </button>
                     <button 
+                        id="tab-ppt-diagram"
+                        onClick={() => { setActiveTab('ppt_diagram'); setErrorMsg(null); setSuccessMsg(null); }}
+                        className="interactive"
+                        style={{
+                            padding: '10px 20px', borderRadius: '8px', cursor: 'pointer',
+                            background: activeTab === 'ppt_diagram' ? 'rgba(14, 165, 233, 0.12)' : 'transparent',
+                            border: '1px solid ' + (activeTab === 'ppt_diagram' ? '#0ea5e9' : 'transparent'),
+                            color: activeTab === 'ppt_diagram' ? '#38bdf8' : 'var(--text-secondary)',
+                            fontWeight: 600, fontSize: '14px', transition: 'all 0.2s'
+                        }}
+                    >
+                        PPT 다이어그램 생성
+                    </button>
+                    <button 
                         id="tab-hwp-to-hwpx"
                         onClick={() => { setActiveTab('hwp_to_hwpx'); setErrorMsg(null); setSuccessMsg(null); }}
                         className="interactive"
@@ -204,6 +219,8 @@ export default function PptGenerator({ apiKey }) {
                     <PptPdfConvertTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'ppt_toc' ? (
                     <PptTocGeneratorTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
+                ) : activeTab === 'ppt_diagram' ? (
+                    <PptDiagramTab apiKey={apiKey} setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'ppt_split' ? (
                     <div className="animate-fade-in">
                         <PptSplitter />
