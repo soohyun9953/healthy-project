@@ -369,3 +369,26 @@ export async function buildDiagramPptx(slides, opts = {}) {
     });
     return pptx.write({ outputType: 'blob' });
 }
+
+// '3-5, 8' → Set{3,4,5,8} (빈칸이면 null = 전체)
+export function parseSlideRange(text) {
+    const t = String(text || '').trim();
+    if (!t) return null;
+    const set = new Set();
+    for (const part of t.split(/[,\s]+/).filter(Boolean)) {
+        const m = part.match(/^(\d+)(?:\s*[-~]\s*(\d+))?$/);
+        if (!m) throw new Error(`슬라이드 범위 '${part}'를 이해할 수 없습니다. 예: 3-7, 10`);
+        const a = +m[1], b = m[2] ? +m[2] : a;
+        for (let i = Math.min(a, b); i <= Math.max(a, b); i++) set.add(i);
+    }
+    return set;
+}
+
+// 추출 결과의 '[슬라이드 N]' 블록 중 범위에 든 것만 남김
+export function pickSlides(text, range) {
+    const blocks = String(text || '').split(/\n{2,}(?=\[슬라이드 \d+\])/);
+    return blocks.filter(b => {
+        const m = b.match(/^\[슬라이드 (\d+)\]/);
+        return !range || (m && range.has(+m[1]));
+    }).join('\n\n').trim();
+}
