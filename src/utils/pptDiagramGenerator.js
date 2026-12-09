@@ -60,20 +60,28 @@ const LABELS = {
 // ─────────────────────────────────────────────────────────────────────────────
 // 1) AI 지시문
 // ─────────────────────────────────────────────────────────────────────────────
-export function buildDiagramPrompt({ content, diagramType = 'auto', slideCount = 1, badge = '', source = '', settings = DEFAULT_SETTINGS }) {
+export function buildDiagramPrompt({ content, request = '', diagramType = 'auto', slideCount = 1, badge = '', source = '', settings = DEFAULT_SETTINGS }) {
     const type = DIAGRAM_TYPES.find(t => t.id === diagramType) || DIAGRAM_TYPES[0];
     const { w, h } = settings.viewBox;
     const p = settings.palette;
+    const req = String(request || '').trim();
+    const body = String(content || '').trim();
+    const reqBlock = req ? `
+[작성 요청 - 최우선으로 따를 것]
+${req}
+→ 위 요청이 다루는 대상·범위·관점에 맞춰 [보고서 내용]에서 관련 부분만 골라 다이어그램을 구성하세요.
+→ 요청에 다이어그램 형태·구성 요소·강조점이 있으면 아래 [다이어그램 형태]보다 요청을 우선하세요.
+` : '';
     return `당신은 공공 정보화전략계획(ISP/ISMP) 보고서를 만드는 전문 컨설턴트이자 인포그래픽 디자이너입니다.
-아래 [보고서 내용]을 읽고 보고서 슬라이드 ${slideCount}장을 기획하세요. 각 슬라이드는 하나의 핵심 메시지와 그것을 설명하는 다이어그램(SVG)으로 구성됩니다.
-
+${req ? '아래 [작성 요청]에 따라 ' : ''}[보고서 내용]을 읽고 보고서 슬라이드 ${slideCount}장을 기획하세요. 각 슬라이드는 하나의 핵심 메시지와 그것을 설명하는 다이어그램(SVG)으로 구성됩니다.
+${reqBlock}
 [다이어그램 형태]
 ${type.label}: ${type.guide}
 
 [작성 원칙]
 1. 액션 타이틀은 결론을 말하는 한 문장(40자 이내, '~함', '~필요' 등 개조식 종결).
 2. 핵심 요약은 2~3줄, 각 줄은 '• '로 시작하는 개조식 문장.
-3. 다이어그램은 보고서 내용에 실제로 있는 사실·용어만 사용하고 지어내지 마세요.
+3. 다이어그램은 보고서 내용에 실제로 있는 사실·용어만 사용하고 지어내지 마세요.${body ? '' : ' (보고서 내용이 없으면 작성 요청에 적힌 내용만으로 구성하세요.)'}
 4. 섹션 배지는 장·절 이름(예: 'Ⅳ. 목표모델 설계'). ${badge ? `사용자가 지정한 배지: '${badge}'를 그대로 사용하세요.` : '내용에 맞게 짧게 쓰세요.'}
 5. 주석 및 출처는 '※ ' 로 시작. ${source ? `사용자가 지정한 출처: '${source}'를 포함하세요.` : '내용에 출처가 있으면 적고, 없으면 "※ 출처: 본 보고서 분석 결과"로 쓰세요.'}
 
@@ -100,7 +108,7 @@ ${type.label}: ${type.guide}
 [${LABELS.notes}] ※ (주석 및 출처)
 
 [보고서 내용]
-${content}`;
+${body || '(없음 — 작성 요청만으로 작성)'}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
