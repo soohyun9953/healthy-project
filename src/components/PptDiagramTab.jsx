@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { saveAs } from 'file-saver';
-import { Workflow, Sparkles, ClipboardCopy, ClipboardPaste, FileDown, Loader2, AlertTriangle, Trash2, RefreshCw, Image as ImageIcon, Code2 } from 'lucide-react';
+import { Workflow, Sparkles, ClipboardCopy, ClipboardPaste, FileDown, Loader2, AlertTriangle, Trash2, RefreshCw, Image as ImageIcon, Code2, Upload, FileText, X } from 'lucide-react';
+import { extractTextFromPPTX } from '../utils/fileExtractor';
 import {
     DIAGRAM_TYPES, DEFAULT_SETTINGS, buildDiagramPrompt, parseDiagramResponse, sanitizeSvg, svgToPng,
-    requestDiagramFromGemini, buildDiagramPptx
+    requestDiagramFromGemini, buildDiagramPptx, parseSlideRange, pickSlides
 } from '../utils/pptDiagramGenerator';
 
 const panel = { background: 'rgba(0,0,0,0.2)', border: '1px solid var(--panel-border)', borderRadius: '12px', padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px' };
@@ -42,6 +43,38 @@ export default function PptDiagramTab({ apiKey, setErrorMsg, setSuccessMsg }) {
     const [busy, setBusy] = useState('');
     const [notices, setNotices] = useState([]);
     const [codeOpen, setCodeOpen] = useState({});
+    const [pptFiles, setPptFiles] = useState([]); // [{ name, pages, used }]
+    const [slideRange, setSlideRange] = useState('');
+    const [dragOver, setDragOver] = useState(false);
+    const [pptBusy, setPptBusy] = useState(false);
+    const fileRef = useRef(null);
+
+    const loadPpt = async (fileList) => {
+        const files = Array.from(fileList || []).filter(f => /\.pptx$/i.test(f.name));
+        if (!files.length) { setErrorMsg?.('PPTX 파일만 넣을 수 있습니다. (.ppt는 PowerPoint에서 .pptx로 저장 후 사용)'); return; }
+        let range;
+        try { range = parseSlideRange(slideRange); } catch (e) { setErrorMsg?.(e.message); return; }
+        setPptBusy(true);
+        const added = [], parts = [];
+        try {
+            for (const f of files) {
+                const r = await extractTextFromPPTX(f);
+                const picked = pickSlides(r.text, range);
+                const used = (picked.match(/^\[슬라이드 \d+\]/gm) || []).length;
+                added.push({ name: f.name, pages: r.pages, used });
+                if (picked) parts.push(`[파일: ${f.name}]\n${picked}`);
+            }
+            if (!parts.length) { setErrorMsg?.('지정한 슬라이드 범위에서 텍스트를 찾지 못했습니다.'); return; }
+            setContent(prev => [prev.trim(), ...parts].filter(Boolean).join('\n\n'));
+            setPptFiles(prev => [...prev, ...added]);
+            setSuccessMsg?.(`PPT ${added.length}개에서 슬라이드 ${added.reduce((n, a) => n + a.used, 0)}장의 내용을 불러왔습니다.`);
+        } catch (e) {
+            setErrorMsg?.(`PPT 읽기 실패: ${e.message}`);
+        } finally {
+            setPptBusy(false);
+            if (fileRef.current) fileRef.current.value = '';
+        }
+    };
 
     const resetMsg = () => { setErrorMsg?.(null); setSuccessMsg?.(null); };
     const prompt = () => buildDiagramPrompt({ content, diagramType, slideCount, badge: badge.trim(), source: source.trim() });
@@ -126,10 +159,36 @@ export default function PptDiagramTab({ apiKey, setErrorMsg, setSuccessMsg }) {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
-                <section style={panel}>
+                <section style={{ ...panel, ...(dragOver ? { borderColor: '#f97316', boxShadow: '0 0 0 2px rgba(249,115,22,0.35)' } : {}) }}
+                    data-testid="diagram-dropzone"
+                    onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(false); }}
+                    onDrop={e => { e.preventDefault(); setDragOver(false); loadPpt(e.dataTransfer.files); }}>
                     <h3 style={h3}>① 보고서 내용</h3>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                        <input ref={fileRef} type="file" accept=".pptx" multiple hidden data-testid="diagram-ppt-input" onChange={e => loadPpt(e.target.files)} />
+                        <button type="button" data-testid="diagram-ppt-upload" onClick={() => fileRef.current?.click()} disabled={pptBusy}
+                            style={{ ...smallBtn, padding: '7px 12px', cursor: pptBusy ? 'wait' : 'pointer' }}>
+                            {pptBusy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />} 관련 PPT 불러오기
+                        </button>
+                        <label style={{ ...label, flexDirection: 'row', alignItems: 'center', gap: '6px' }}>슬라이드
+                            <input data-testid="diagram-ppt-range" value={slideRange} onChange={e => setSlideRange(e.target.value)} placeholder="전체 (예: 3-7, 10)"
+                                style={{ ...input, width: '150px', padding: '5px 8px' }} />
+                        </label>
+                    </div>
+                    <p style={{ ...muted, fontSize: '12px' }}>PPTX를 이 영역에 끌어다 놓거나 버튼으로 고르면 슬라이드 글자를 아래 칸에 넣습니다. 넣은 뒤 필요 없는 부분은 지우거나 고치세요.</p>
+                    {pptFiles.length > 0 && (
+                        <div data-testid="diagram-ppt-list" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            {pptFiles.map((f, i) => (
+                                <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', padding: '3px 8px', borderRadius: '999px', background: 'rgba(14,165,233,0.12)', color: 'var(--text-primary)' }}>
+                                    <FileText size={12} /> {f.name} · {f.used}/{f.pages}장
+                                </span>
+                            ))}
+                            <button type="button" style={{ ...smallBtn, padding: '2px 8px' }} onClick={() => { setPptFiles([]); setContent(''); }}><X size={12} /> 모두 비우기</button>
+                        </div>
+                    )}
                     <textarea data-testid="diagram-content" value={content} onChange={e => setContent(e.target.value)} rows={12}
-                        placeholder={'다이어그램으로 표현할 보고서 내용(절·항 본문, 과제 설명, 추진 단계 등)을 붙여넣으세요.'}
+                        placeholder={'다이어그램으로 표현할 보고서 내용(절·항 본문, 과제 설명, 추진 단계 등)을 붙여넣거나, 위에서 관련 PPT를 불러오세요.'}
                         style={{ ...input, resize: 'vertical', lineHeight: 1.6 }} />
                     <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{content.length.toLocaleString()}자</span>
                 </section>
