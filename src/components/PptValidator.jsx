@@ -1,9 +1,8 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { classifyHeaderBoxes, analyzeTocNumbering, isHeaderPosition } from '../utils/tocNumberingRules';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { extractStructuredFileContent } from '../utils/fileExtractor.js';
-import { pptValidatorHistoryDB } from '../utils/pptValidatorHistoryDB.js';
 import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from '../utils/geminiModels.js';
 import { 
   FileUp, 
@@ -20,7 +19,6 @@ import {
   Plus,
   Trash2,
   Sparkles,
-  History,
   X
 } from 'lucide-react';
 import { localDateStr } from '../utils/localTime';
@@ -584,8 +582,6 @@ export default function PptValidator({ apiKey }) {
   const [authorResults, setAuthorResults] = useState([]); // 파일별 만든 이 점검 [{ fileName, creator, lastModifiedBy, expected, ok, guide }]
   const authorIssues = authorResults.filter(a => !a.ok);
   const [fileStats, setFileStats] = useState([]); // [{ name: '', typos: 0, numberingErrors: 0, altTextErrors: 0, forbiddenErrors: 0, engKoMixedErrors: 0, duplicateErrors: 0, startPage: 1, endPage: 1, totalSlides: 1 }]
-  const [showHistory, setShowHistory] = useState(false);
-  const [historyList, setHistoryList] = useState([]);
 
   const [activeResultTab, setActiveResultTab] = useState('summary'); // summary, typo, numbering, altText, forbidden
   const [userDictText, setUserDictText] = useState(() => {
@@ -779,42 +775,10 @@ export default function PptValidator({ apiKey }) {
     setFileStats([]);
   };
 
-  // ── 검증 이력 저장/재열람 ─────────────────────────
-  const refreshHistory = useCallback(() => {
-    pptValidatorHistoryDB.getAll().then(setHistoryList).catch(err => console.error('검증 이력 로드 실패:', err));
-  }, []);
-
+  // 검증 이력 기능 제거(v2.31.1): 브라우저에 남아 있던 이전 이력 데이터(IndexedDB) 정리
   useEffect(() => {
-    refreshHistory();
-  }, [refreshHistory]);
-
-  const persistValidationToHistory = useCallback((result) => {
-    pptValidatorHistoryDB.saveRecord(result).then(refreshHistory).catch(err => console.error('검증 이력 저장 실패:', err));
-  }, [refreshHistory]);
-
-  const handleLoadHistory = (record) => {
-    setTypoResults(record.typoResults || []);
-    setNumberingResults(record.numberingResults || []);
-    setAltTextResults(record.altTextResults || []);
-    setForbiddenResults(record.forbiddenResults || []);
-    setEngKoMixedResults(record.engKoMixedResults || []);
-    set_duplicate_results(record.duplicateResults || []);
-    setPageRangeResults(record.pageRangeResults || []);
-    setMacImageResults(record.macImageResults || []);
-    setPiiResults(record.piiResults || []);
-    setOverflowResults(record.overflowResults || []);
-    setFontResults(record.fontResults || []);
-    setAuthorResults(record.authorResults || []);
-    setParenResults(record.parenResults || []);
-    setFileStats(record.stats || []);
-    setIsValidated(true);
-    setActiveResultTab('summary');
-    setShowHistory(false);
-  };
-
-  const handleDeleteHistory = (id) => {
-    pptValidatorHistoryDB.deleteRecord(id).then(refreshHistory).catch(err => console.error('검증 이력 삭제 실패:', err));
-  };
+    try { indexedDB.deleteDatabase('PptValidatorHistoryDB'); } catch { /* 지원하지 않는 환경 무시 */ }
+  }, []);
 
   // 사용자 정의 사전 파싱
   const parseUserDictionary = () => {
@@ -2355,23 +2319,6 @@ export default function PptValidator({ apiKey }) {
       }
       setActiveResultTab('summary');
 
-      persistValidationToHistory({
-        fileNames: pptFiles.map(f => f.name),
-        stats,
-        typoResults: finalTypos,
-        numberingResults: finalNumberings,
-        altTextResults: finalAltTexts,
-        forbiddenResults: finalForbiddens,
-        engKoMixedResults: finalEngKoMixed,
-        duplicateResults: finalDuplicates,
-        pageRangeResults: allPageRanges,
-        macImageResults: finalMacImages,
-        piiResults: finalPii,
-        overflowResults: finalOverflows,
-        fontResults: finalFontIssues,
-        parenResults: finalParenMismatches,
-        authorResults: allAuthors
-      });
     } catch (err) {
       console.error('검증 중 오류 발생:', err);
       alert(isReadError(err)
@@ -2677,12 +2624,6 @@ export default function PptValidator({ apiKey }) {
         </div>
         <div style={{ display: 'flex', gap: '12px' }}>
           <button
-            onClick={() => setShowHistory(v => !v)}
-            style={{ padding: '10px 16px', background: showHistory ? 'rgba(225, 29, 72, 0.18)' : 'rgba(255,255,255,0.05)', color: showHistory ? '#fb7185' : 'var(--text-primary)', border: '1px solid var(--panel-border)', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600 }}
-          >
-            <History size={15} /> 검증 이력{historyList.length > 0 ? ` (${historyList.length})` : ''}
-          </button>
-          <button
             onClick={clearAllFiles}
             disabled={pptFiles.length === 0}
             style={{ padding: '10px 16px', background: 'rgba(255,255,255,0.05)', color: pptFiles.length > 0 ? 'var(--text-primary)' : 'var(--text-muted)', border: '1px solid var(--panel-border)', borderRadius: '8px', cursor: pptFiles.length > 0 ? 'pointer' : 'not-allowed', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600 }}
@@ -2691,79 +2632,6 @@ export default function PptValidator({ apiKey }) {
           </button>
         </div>
       </div>
-
-      {/* 검증 이력 패널 */}
-      {showHistory && (
-        <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid var(--panel-border)', borderRadius: '16px', padding: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-            <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <History size={20} color="#e11d48" /> 검증 이력 (최근 {historyList.length}건, 세션 간 유지)
-            </h3>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              {historyList.length > 0 && (
-                <button
-                  onClick={() => {
-                    if (window.confirm('저장된 검증 이력을 모두 삭제하시겠습니까?')) {
-                      pptValidatorHistoryDB.clearAll().then(refreshHistory);
-                    }
-                  }}
-                  style={{ padding: '6px 12px', background: 'rgba(239,68,68,0.1)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}
-                >
-                  전체 삭제
-                </button>
-              )}
-              <button
-                onClick={() => setShowHistory(false)}
-                style={{ padding: '6px', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-          </div>
-          {historyList.length === 0 ? (
-            <div style={{ padding: '30px 0', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13.5px' }}>
-              저장된 검증 이력이 없습니다. 검증을 실행하면 자동으로 이력이 저장됩니다.
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '320px', overflowY: 'auto' }}>
-              {historyList.map((record) => {
-                const totalIssues = (record.typoResults?.length || 0) + (record.numberingResults?.length || 0) +
-                  (record.altTextResults?.length || 0) + (record.forbiddenResults?.length || 0) +
-                  (record.engKoMixedResults?.length || 0) + (record.duplicateResults?.length || 0) +
-                  (record.macImageResults?.length || 0) + (record.piiResults?.length || 0) +
-                  (record.overflowResults?.length || 0) + (record.fontResults?.length || 0) + (record.parenResults?.length || 0) +
-                  (record.authorResults || []).filter(a => !a.ok).length;
-                return (
-                  <div key={record.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'rgba(255,255,255,0.02)', border: '1px solid var(--panel-border)', borderRadius: '10px' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', overflow: 'hidden' }}>
-                      <span style={{ fontSize: '13.5px', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={(record.fileNames || []).join(', ')}>
-                        {(record.fileNames || []).join(', ') || '(파일명 없음)'}
-                      </span>
-                      <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                        {new Date(record.createdAt).toLocaleString('ko-KR')} · 총 {totalIssues}건 검출
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                      <button
-                        onClick={() => handleLoadHistory(record)}
-                        style={{ padding: '6px 12px', background: 'rgba(225, 29, 72, 0.12)', color: '#fb7185', border: '1px solid rgba(225, 29, 72, 0.3)', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}
-                      >
-                        불러오기
-                      </button>
-                      <button
-                        onClick={() => handleDeleteHistory(record.id)}
-                        style={{ padding: '6px', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* 메인 콘텐츠 영역 (2열 레이아웃) */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '24px' }}>
