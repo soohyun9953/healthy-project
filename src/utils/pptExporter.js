@@ -3,7 +3,7 @@ import Docxtemplater from 'docxtemplater';
 import { saveAs } from 'file-saver';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
-import { classifyHeaderBoxes, analyzeTocNumbering, buildFixedText, isHeaderPosition, expectedRunPages } from './tocNumberingRules';
+import { classifyHeaderBoxes, analyzeTocNumbering, buildFixedText, isHeaderPosition, titlePageKeys, planRunPages } from './tocNumberingRules';
 
 /**
  * 산출물 출력 파일명 생성:
@@ -1757,68 +1757,24 @@ export async function processPptBatch(pptFile, options) {
             });
         });
         
-        // 연속 반복 기본 제목 구간(Run) 분석
-        let current_title = "";
-        let run_start_idx = -1;
-        let run_count = 0;
-        const title_runs = [];
-        
-        for (let i = 0; i < slide_titles.length; i++) {
-            const t = slide_titles[i].baseTitle;
-            if (t !== "" && t === current_title) {
-                run_count++;
-            } else {
-                if (run_count >= 1) {
-                    title_runs.push({
-                        start_idx: run_start_idx,
-                        end_idx: i - 1,
-                        title_text: current_title,
-                        count: run_count
-                    });
-                }
-                current_title = t;
-                run_start_idx = i;
-                run_count = t !== "" ? 1 : 0;
-            }
-        }
-        if (run_count >= 1) {
-            title_runs.push({
-                start_idx: run_start_idx,
-                end_idx: slide_titles.length - 1,
-                title_text: current_title,
-                count: run_count
-            });
-        }
-        
-        // 분석 결과에 맞춰 일련번호 주입(2장 이상) 또는 불필요한 (1/N) 정리(1장) 및 저장
-        // 검증(넘버링 및 목차 검증)과 같은 기준: 파일 처음·끝에 걸친 구간은 분할 파일의 기존 (k/N) 표기를 인정
-        const pageOf = (t) => { const m = String(t || '').match(/\(\s*(\d+)\s*\/\s*(\d+)\s*\)\s*$/); return m ? { k: parseInt(m[1], 10), n: parseInt(m[2], 10) } : null; };
-        title_runs.forEach((run, runIdx) => {
-            const wants = expectedRunPages(
-                Array.from({ length: run.count }, (_, k) => pageOf(slide_titles[run.start_idx + k].titleText)),
-                runIdx === 0, runIdx === title_runs.length - 1
-            );
-            for (let idx = 0; idx < run.count; idx++) {
-                const slide_idx = run.start_idx + idx;
-                const slide_info = slide_titles[slide_idx];
-                const t_nodes = slide_info.titleNodes;
-                
-                if (t_nodes.length > 0) {
-                    const want = wants[idx];
-                    const expectedText = want
-                        ? `${run.title_text} (${want.k}/${want.n})`
-                        : run.title_text;
-
-                    if (expectedText !== slide_info.titleText) {
-                        // 서식(런) 유지: 앞뒤 공백 차이까지 포함해 바뀐 부분만 교체
-                        const lead = (t_nodes.map(n => n.textContent || '').join('').match(/^\s*/) || [''])[0];
-                        spliceRunsText(t_nodes, lead + expectedText);
-                        totalTitlePageNumsUpdated++;
-                        const updated_xml = serializer.serializeToString(slide_info.xmlDoc);
-                        zip.file(slide_info.slidePath, updated_xml);
-                        hasChanges = true;
-                    }
-                }
+        // 연속 페이지 (순번/총장수) 계획: 표준산출물 검증(넘버링 및 목차 검증)과 같은 규칙(planRunPages)
+        //  - 띄어쓰기·번호 끝 점·전각 괄호 차이 무시, 제목 없는 슬라이드는 건너뜀
+        //  - 같은 번호·목차명 구간에 (1/N)…(N/N)이 순서대로 있으면 세부 목차가 달라도 인정
+        //  - 파일 처음·끝 분할 구간의 기존 표기 인정
+        const pageItems = slide_titles.map(info => (info.titleText ? titlePageKeys(info.titleText) : null));
+        const pageWants = planRunPages(pageItems);
+        slide_titles.forEach((slide_info, idx) => {
+            const item = pageItems[idx];
+            const t_nodes = slide_info.titleNodes;
+            if (!item || t_nodes.length === 0) return;
+            const want = pageWants[idx], page = item.page;
+            const ok = want ? (page && page.k === want.k && page.n === want.n) : !page;
+            if (ok) return;
+            const rawTitle = t_nodes.map(n => n.textContent || '').join('');
+            if (spliceRunsText(t_nodes, buildFixedText({ raw: rawTitle }, { page: want }))) {
+                totalTitlePageNumsUpdated++;
+                zip.file(slide_info.slidePath, serializer.serializeToString(slide_info.xmlDoc));
+                hasChanges = true;
             }
         });
     }
