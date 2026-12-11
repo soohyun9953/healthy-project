@@ -22,7 +22,7 @@
 export const RIGHT_AREA_X = 5500000;   // 이보다 오른쪽 = 우측 1단계 영역
 export const HEADER_MAX_Y = 1300000;   // 상단 헤더 영역 (제목 개체 틀은 위치와 무관하게 포함)
 
-const PAGE_SUFFIX_RE = /\s*\(\s*(\d+)\s*\/\s*(\d+)\s*\)\s*$/;
+const PAGE_SUFFIX_RE = /\s*[(（]\s*(\d+)\s*[/／]\s*(\d+)\s*[)）]\s*$/; // (1/2), ( 1 / 2 ), 전각 （1／2）
 const ROMAN_HEAD_RE = /^\s*(?:[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|(?:I|II|III|IV|V|VI|VII|VIII|IX|X)(?=[.\s]|$))/;
 const compact = (s) => String(s || '').replace(/\s+/g, '');
 
@@ -80,7 +80,6 @@ export function classifyHeaderBoxes(cands) {
     return { right, top, bottom, hasRoman };
 }
 
-const fmtNum = (nums, trailingDot) => nums.join('.') + (trailingDot ? '.' : '');
 const sameNums = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 // 슬라이드 목록 분석 → 슬라이드마다 기대 번호와 위반 내역
@@ -186,35 +185,70 @@ export function analyzeTocNumbering(slides) {
         }
     }
 
-    // 연속 페이지 (순번/총장수): 번호 교정 후 같은 제목이 이어지는 구간 기준
-    const numbered = slides.map((s, idx) => (results[idx].expected ? idx : -1)).filter(idx => idx >= 0);
-    const firstIdx = numbered[0], lastIdx = numbered[numbered.length - 1];
-    const titleOf = (s, r) => r.expected ? `${fmtNum(r.expected, s.bottom.trailingDot)}${s.bottom.space || ' '}${s.bottom.pageless}`.trim() : null;
-    let i = 0;
-    while (i < slides.length) {
-        const t = titleOf(slides[i], results[i]);
-        if (!t) { i++; continue; }
-        let j = i + 1;
-        while (j < slides.length && titleOf(slides[j], results[j]) === t) j++;
-        const L = j - i;
-        const wants = expectedRunPages(slides.slice(i, j).map(x => x.bottom.page), i === firstIdx, j - 1 === lastIdx);
-        for (let k = i; k < j; k++) {
-            const page = slides[k].bottom.page;
-            const want = wants[k - i];
-            const ok = want ? (page && page.k === want.k && page.n === want.n) : !page;
-            if (!ok) {
-                results[k].issues.push({
-                    box: 'page', area: '좌측하단 (연속 페이지)', text: slides[k].bottom.raw.trim(),
-                    error: want ? (page ? `연속 페이지 표기 오류 (${page.k}/${page.n} ➜ ${want.k}/${want.n})` : `연속 페이지 표기 누락 (${want.k}/${want.n})`) : `단독 슬라이드 연속 페이지 표기 (${page.k}/${page.n})`,
-                    guide: want ? `같은 제목이 ${L}장 연속되므로 제목 끝에 "(${want.k}/${want.n})"를 표기해야 합니다.` : '같은 제목이 이어지지 않는 단독 슬라이드이므로 (순번/총장수) 표기를 지워야 합니다.',
-                    expected: want ? `(${want.k}/${want.n})` : ''
-                });
-                results[k].fixes.push({ box: 'page', part: slides[k].bottom, page: want });
-            }
-        }
-        i = j;
-    }
+    // 연속 페이지 (순번/총장수): 번호 교정 후 같은 제목이 이어지는 구간 기준 (번호 없는 슬라이드는 건너뜀)
+    const items = slides.map((s, idx) => results[idx].expected ? {
+        full: `${results[idx].expected.join('.')}|${compact(s.bottom.pageless)}`,
+        main: `${results[idx].expected.join('.')}|${s.bottom.mainKey}`,
+        page: s.bottom.page
+    } : null);
+    const wants = planRunPages(items);
+    items.forEach((it, k) => {
+        if (!it) return;
+        const page = it.page, want = wants[k];
+        const ok = want ? (page && page.k === want.k && page.n === want.n) : !page;
+        if (ok) return;
+        results[k].issues.push({
+            box: 'page', area: '좌측하단 (연속 페이지)', text: slides[k].bottom.raw.trim(),
+            error: want ? (page ? `연속 페이지 표기 오류 (${page.k}/${page.n} ➜ ${want.k}/${want.n})` : `연속 페이지 표기 누락 (${want.k}/${want.n})`) : `단독 슬라이드 연속 페이지 표기 (${page.k}/${page.n})`,
+            guide: want ? `같은 제목이 ${want.n}장 연속되므로 제목 끝에 "(${want.k}/${want.n})"를 표기해야 합니다.` : '같은 제목이 이어지지 않는 단독 슬라이드이므로 (순번/총장수) 표기를 지워야 합니다.',
+            expected: want ? `(${want.k}/${want.n})` : ''
+        });
+        results[k].fixes.push({ box: 'page', part: slides[k].bottom, page: want });
+    });
     return results;
+}
+
+// 제목 → 연속 페이지 비교용 키 (띄어쓰기·번호 끝 점 차이 무시)
+//  full: 번호 + 제목 전체(세부 목차 포함), main: 번호 + 목차명(세부 목차 제외)
+export function titlePageKeys(text) {
+    const p = parseNumberedTitle(text);
+    if (p) return { full: `${p.nums.join('.')}|${compact(p.pageless)}`, main: `${p.nums.join('.')}|${p.mainKey}`, page: p.page };
+    const t = String(text || '');
+    const pm = t.match(PAGE_SUFFIX_RE);
+    const base = compact(t.replace(PAGE_SUFFIX_RE, ''));
+    if (!base) return null;
+    return { full: base, main: base, page: pm ? { k: parseInt(pm[1], 10), n: parseInt(pm[2], 10) } : null };
+}
+
+// 슬라이드별 기대 (순번/총장수) 계획. items: [{ full, main, page } | null(제목 없음 → 건너뜀)]
+// 1) 같은 번호·목차명이 이어지는 구간에 이미 (1/N)…(N/N)이 순서대로 붙어 있으면 그대로 인정 (세부 목차가 달라도)
+// 2) 그 밖에는 제목 전체가 같은 구간마다 2장 이상 (k/N), 1장 표기 없음
+// 3) 파일 처음·끝에 걸친 구간은 분할 파일의 기존 표기 인정
+export function planRunPages(items) {
+    const wants = items.map(() => null);
+    const idxs = items.map((it, i) => (it ? i : -1)).filter(i => i >= 0);
+    if (!idxs.length) return wants;
+    const first = idxs[0], last = idxs[idxs.length - 1];
+    const same = (g) => g.map(i => items[i].page);
+    const groupBy = (list, key) => {
+        const out = [];
+        list.forEach(i => {
+            const g = out[out.length - 1];
+            if (g && items[g[0]][key] === items[i][key]) g.push(i); else out.push([i]);
+        });
+        return out;
+    };
+    groupBy(idxs, 'main').forEach(G => {
+        const pages = same(G);
+        const asIs = expectedRunPages(pages, G[0] === first, G[G.length - 1] === last);
+        const valid = pages.every(Boolean) && asIs.every((w, i) => w && w.k === pages[i].k && w.n === pages[i].n);
+        if (valid) { G.forEach((i, k) => { wants[i] = asIs[k]; }); return; }
+        groupBy(G, 'full').forEach(F => {
+            const w = expectedRunPages(same(F), F[0] === first, F[F.length - 1] === last);
+            F.forEach((i, k) => { wants[i] = w[k]; });
+        });
+    });
+    return wants;
 }
 
 // 같은 제목이 이어지는 구간의 기대 (순번/총장수) 목록
