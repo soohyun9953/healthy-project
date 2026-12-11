@@ -865,8 +865,20 @@ export default function PptValidator({ apiKey }) {
     const userDict = parseUserDictionary();
     const mergedDict = generate_conjugation_rules({ ...TYPO_DICTIONARY, ...userDict });
 
+    // 목록에 넣은 뒤 원본 파일이 바뀌면(저장·이동·이름 변경·동기화) 브라우저가 읽기를 거부함 → 그 파일만 건너뛰고 안내
+    const unreadableFiles = [];
+    const READ_FAIL_HELP = '파일을 목록에 넣은 뒤 PowerPoint 등에서 저장(덮어쓰기)·이동·이름 변경했거나, OneDrive 등에서 동기화 중이거나, 다른 프로그램이 파일을 잠근 경우에 생깁니다. 목록에서 해당 파일을 삭제한 뒤 다시 넣어 주세요.';
+    const isReadError = (e) => e && (e.name === 'NotReadableError' || e.name === 'NotFoundError' || /could not be read|permission problems/i.test(e.message || ''));
+
     try {
       for (const file of pptFiles) {
+        try {
+          await file.slice(0, 1).arrayBuffer();
+        } catch (readErr) {
+          console.warn(`파일 읽기 실패(${file.name}):`, readErr);
+          unreadableFiles.push(file.name);
+          continue;
+        }
         let fileTyposCount = 0;
         let fileNumErrorsCount = 0;
         let fileAltErrorsCount = 0;
@@ -2338,6 +2350,9 @@ export default function PptValidator({ apiKey }) {
       setAuthorResults(allAuthors);
       setFileStats(stats);
       setIsValidated(true);
+      if (unreadableFiles.length > 0) {
+        alert(`다음 파일 ${unreadableFiles.length}개는 읽을 수 없어 검증에서 제외했습니다.\n\n${unreadableFiles.map(n => `• ${n}`).join('\n')}\n\n${READ_FAIL_HELP}`);
+      }
       setActiveResultTab('summary');
 
       persistValidationToHistory({
@@ -2359,7 +2374,9 @@ export default function PptValidator({ apiKey }) {
       });
     } catch (err) {
       console.error('검증 중 오류 발생:', err);
-      alert(`검증 오류 발생: ${err.message}`);
+      alert(isReadError(err)
+        ? `파일을 읽을 수 없어 검증을 마치지 못했습니다.\n\n${READ_FAIL_HELP}`
+        : `검증 오류 발생: ${err.message}`);
     } finally {
       setIsProcessing(false);
     }
