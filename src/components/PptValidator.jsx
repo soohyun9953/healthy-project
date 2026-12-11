@@ -2448,8 +2448,23 @@ export default function PptValidator({ apiKey }) {
                         }
                       }
                     } else {
+                      // 💡 동일 목차명(> 앞부분)인데 번호가 바뀐 경우: 세부 목차(> 뒷부분)만 바뀐 것이므로 번호는 유지해야 함
+                      const normTitle = (t) => String(t || '').replace(/^\s*[0-9]+(\.[0-9]+)*\.?\s*/, '').replace(/\s+/g, '');
+                      const prevMainTitle = lastAltInfo ? normTitle(lastAltInfo.l3MainTitle) : '';
+                      const isSameMainTitle = !!prevMainTitle && prevMainTitle === normTitle(l3MainTitle);
+                      if (isSameMainTitle) {
+                        allNumberings.push({
+                          fileName: file.name,
+                          slideNum: slide.slideNum,
+                          area: '3레벨 (좌측하단 소분류)',
+                          text: cleanL3,
+                          error: `동일 목차명 번호 변경 (${lastL3NumStr} ➜ ${rawNum})`,
+                          guide: `목차명("${l3MainTitle.replace(/^\s*[0-9]+(\.[0-9]+)*\.?\s*/, '')}")이 이전 슬라이드와 같고 세부 목차만 바뀌었으므로 번호는 "${lastL3NumStr}"로 유지해야 합니다. (현재: ${rawNum})`
+                        });
+                        fileNumErrorsCount++;
+                      }
                       // 3레벨 번호가 순차적으로 1씩 증가해야 하는 경우 (예: 5.2.4 ➜ 5.2.5)
-                      if (lastL3SubVal !== null && l3SubVal !== lastL3SubVal + 1) {
+                      else if (lastL3SubVal !== null && l3SubVal !== lastL3SubVal + 1) {
                         allNumberings.push({
                           fileName: file.name,
                           slideNum: slide.slideNum,
