@@ -1632,7 +1632,6 @@ export async function processPptBatch(pptFile, options) {
         let lastL3Major = null;
         let lastL3Minor = null;
         let lastL3Sub = null;
-        let lastL3OrigSub = null;
         let lastL3MainKey = '';
         let lastL3FullKey = '';
 
@@ -1819,13 +1818,13 @@ export async function processPptBatch(pptFile, options) {
                     if (expMajor === lastL3Major && expMinor === lastL3Minor) {
                         const isSameFullTopic = Boolean(fullL3Key && fullL3Key === lastL3FullKey);
                         const isSameMainTopic = Boolean(mainL3Key && mainL3Key === lastL3MainKey);
-                        const isSameOrigGroup = (origSub === lastL3Sub || origSub === lastL3OrigSub);
 
                         if (isSameFullTopic) {
                             // 완전 동일 소분류 연속 (예: (1/4) -> (2/4)) 시 직전 교정된 번호 유지
                             expSub = lastL3Sub;
-                        } else if (isSameMainTopic && isSameOrigGroup) {
+                        } else if (isSameMainTopic) {
                             // 동일 소분류 내 '>' 하위주제 연속 (예: 2.3.1 업무 기능 정의서 > A -> 2.3.1 업무 기능 정의서 > B) 시 번호 유지
+                            // 목차명이 같으면 세부 목차만 바뀐 것이므로 원본 번호가 바뀌었어도(2.3.1 → 2.3.2) 직전 번호로 되돌림
                             expSub = lastL3Sub;
                         } else if (origSub === lastL3Sub + 1) {
                             // 정상 순차 증가 유지 (예: 2.10.1 종합 > 이슈 -> 2.10.2 종합 > 개선방향)
@@ -1861,7 +1860,6 @@ export async function processPptBatch(pptFile, options) {
                 lastL3Major = expMajor;
                 lastL3Minor = expMinor;
                 lastL3Sub = expSub;
-                lastL3OrigSub = origSub;
                 lastL3MainKey = mainL3Key;
                 lastL3FullKey = fullL3Key;
             }
