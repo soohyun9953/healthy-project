@@ -29,6 +29,7 @@ import {
   saveBlobAs
 } from '../utils/hwpToHwpxConverter.js';
 import HwpxGenerator from './HwpxGenerator.jsx';
+import { localDateStr } from '../utils/localTime';
 
 export default function HwpxConverter({ apiKey }) {
   // 메인 모드 선택 ('convert' : HWP 일괄 변환 | 'ai_report' : AI 표준보고서 생성)
@@ -207,7 +208,7 @@ export default function HwpxConverter({ apiKey }) {
 
     try {
       setIsZipping(true);
-      const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const today = localDateStr().replace(/-/g, '');
       await downloadAllAsZip(doneItems, `변환_HWPX_전체문서_${today}.zip`);
       setSaveSuccessMsg(`🎉 ZIP 압축 파일(변환_HWPX_전체문서_${today}.zip)로 다운로드 폴더에 안전하게 일괄 저장되었습니다!`);
     } catch (err) {
@@ -234,7 +235,7 @@ export default function HwpxConverter({ apiKey }) {
         setSaveSuccessMsg(`🎉 선택하신 [${dirName}] 폴더에 총 ${savedCount}개의 '변환_*.hwpx' 파일이 성공적으로 저장되었습니다!`);
       } else {
         // DirectoryPicker 미지원 브라우저는 ZIP 다운로드로 자동 전환
-        const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const today = localDateStr().replace(/-/g, '');
         await downloadAllAsZip(doneItems, `변환_HWPX_전체문서_${today}.zip`);
         setSaveSuccessMsg(`🎉 ZIP 압축 파일로 일괄 저장되었습니다!`);
       }
@@ -249,7 +250,7 @@ export default function HwpxConverter({ apiKey }) {
       setShowDirTip(true);
       
       // 사용자에게 친절하게 안내하고 ZIP 다운로드로 즉시 안전하게 저장
-      const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const today = localDateStr().replace(/-/g, '');
       try {
         await downloadAllAsZip(doneItems, `변환_HWPX_전체문서_${today}.zip`);
         setSaveSuccessMsg(`💡 시스템 폴더 보안 제한으로 인해 안전한 ZIP 압축 파일로 다운로드되었습니다. (또는 '새 폴더'를 생성하여 선택해 주세요)`);

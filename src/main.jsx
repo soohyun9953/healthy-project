@@ -1,6 +1,7 @@
 import React, { Component, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import './utils/localTime.js'
 import App from './App.jsx'
 
 class RootErrorBoundary extends Component {

@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
+import { localDateStr } from './localTime';
 
 /**
  * 두 문자열 사이의 유사도 계산 (Levenshtein Distance 기반 0.0 ~ 1.0)
@@ -512,7 +513,7 @@ export async function exportDiffToExcel(diffResult) {
     const buffer = await wb.xlsx.writeBuffer();
     const cleanNameA = (docA.fileName || '원본').replace(/\.[^.]+$/, '');
     const cleanNameB = (docB.fileName || '비교본').replace(/\.[^.]+$/, '');
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const dateStr = localDateStr().replace(/-/g, '');
     const exportFileName = `문서변경비교_${cleanNameA}_vs_${cleanNameB}_${dateStr}.xlsx`;
 
     saveAs(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), exportFileName);

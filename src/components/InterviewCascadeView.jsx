@@ -39,6 +39,7 @@ import {
     DEFAULT_SAMPLE_CASCADE_DATA
 } from '../utils/interviewPipeline';
 import { loadDesignTokens } from '../utils/designTokens';
+import { localDateStr } from '../utils/localTime';
 
 export default function InterviewCascadeView({ apiKey }) {
     // ── 상태 관리 ───────────────────────────────────────────────────
@@ -207,7 +208,7 @@ export default function InterviewCascadeView({ apiKey }) {
         try {
             const tokens = loadDesignTokens();
             const blob = await generateInterviewExcel(cascadeData, tokens);
-            saveAs(blob, `01_인터뷰결과_및_이슈도출_종합표_${new Date().toISOString().slice(0, 10)}.xlsx`);
+            saveAs(blob, `01_인터뷰결과_및_이슈도출_종합표_${localDateStr()}.xlsx`);
             showToast('엑셀 종합표(.xlsx) 다운로드가 완료되었습니다!');
         } catch (err) {
             console.error('엑셀 오류:', err);
@@ -222,7 +223,7 @@ export default function InterviewCascadeView({ apiKey }) {
         try {
             const tokens = loadDesignTokens();
             const blob = await generateInterviewPptx(cascadeData, tokens);
-            saveAs(blob, `02_현황분석_주요문제점_및_시사점_보고서장표_${new Date().toISOString().slice(0, 10)}.pptx`);
+            saveAs(blob, `02_현황분석_주요문제점_및_시사점_보고서장표_${localDateStr()}.pptx`);
             showToast('PPTX 보고서 장표(.pptx) 다운로드가 완료되었습니다!');
         } catch (err) {
             console.error('PPTX 오류:', err);
@@ -237,7 +238,7 @@ export default function InterviewCascadeView({ apiKey }) {
         try {
             const tokens = loadDesignTokens();
             const blob = await generateInterviewDocx(cascadeData, tokens);
-            saveAs(blob, `03_요구사항정의서_초안_${new Date().toISOString().slice(0, 10)}.docx`);
+            saveAs(blob, `03_요구사항정의서_초안_${localDateStr()}.docx`);
             showToast('Word 요구사항정의서(.docx) 다운로드가 완료되었습니다!');
         } catch (err) {
             console.error('Word 오류:', err);
@@ -252,7 +253,7 @@ export default function InterviewCascadeView({ apiKey }) {
         if (activeTab === 'summary') {
             const newRow = {
                 sourceFile: '수동 추가',
-                date: new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
+                date: localDateStr().replace(/-/g, '.'),
                 department: '신규 부서',
                 interviewee: '면담자명',
                 summary: '핵심 논의 사항 요약',

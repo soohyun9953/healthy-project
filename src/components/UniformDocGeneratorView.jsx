@@ -39,6 +39,7 @@ import {
     buildDocxDocument,
     buildXlsxWorkbook
 } from '../utils/documentBuilders';
+import { localDateStr } from '../utils/localTime';
 
 // ── 공공의료/ISP 표준 8대 핵심 목차 기본 프리셋 ────────────────────
 export const DEFAULT_TOC_SLIDES = [
@@ -357,7 +358,7 @@ export default function UniformDocGeneratorView({ apiKey }) {
         const ws = XLSX.utils.json_to_sheet(rows);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, '장표목차스캐폴딩');
-        XLSX.writeFile(wb, `장표_스캐폴딩_목차엑셀_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        XLSX.writeFile(wb, `장표_스캐폴딩_목차엑셀_${localDateStr()}.xlsx`);
     };
 
     const handleImportTocExcel = (e) => {
@@ -485,7 +486,7 @@ export default function UniformDocGeneratorView({ apiKey }) {
     // ── 동일 디자인 포맷 일괄 내보내기 (PPTX, DOCX, XLSX) ─────────
     const handleExportSingleFormat = async (format) => {
         setIsExporting(true);
-        const fileNameBase = `표준산출물_${tokens.pageLayout.projectName || '스캐폴딩'}_${new Date().toISOString().slice(0, 10)}`;
+        const fileNameBase = `표준산출물_${tokens.pageLayout.projectName || '스캐폴딩'}_${localDateStr()}`;
 
         try {
             if (format === 'pptx') {
@@ -508,7 +509,7 @@ export default function UniformDocGeneratorView({ apiKey }) {
 
     const handleExportAllFormats = async () => {
         setIsExporting(true);
-        const fileNameBase = `표준산출물_${tokens.pageLayout.projectName || '통합'}_${new Date().toISOString().slice(0, 10)}`;
+        const fileNameBase = `표준산출물_${tokens.pageLayout.projectName || '통합'}_${localDateStr()}`;
 
         try {
             // 1. PPTX

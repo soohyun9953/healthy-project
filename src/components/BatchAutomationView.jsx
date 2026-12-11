@@ -45,6 +45,7 @@ import {
 } from '../utils/clientRagIndexer';
 import { loadDesignTokens } from '../utils/designTokens';
 import { loadSSOTData } from '../utils/ssotValidator';
+import { localDateStr } from '../utils/localTime';
 
 export default function BatchAutomationView({ apiKey }) {
     // ── 큐 상태 ──────────────────────────────────────────────────────
@@ -213,7 +214,7 @@ export default function BatchAutomationView({ apiKey }) {
             const tokens = loadDesignTokens();
             const blob = await buildSingleFileDocxReport(item, tokens);
             const cleanName = (item.filename || 'doc').replace(/\.[^/.]+$/, '');
-            saveAs(blob, `교정리포트_${cleanName}_${new Date().toISOString().slice(0, 10)}.docx`);
+            saveAs(blob, `교정리포트_${cleanName}_${localDateStr()}.docx`);
             showToast(`[${cleanName}] Word 교정 리포트가 다운로드되었습니다.`);
         } catch (err) {
             showToast(`리포트 생성 실패: ${err.message}`, 'error');
