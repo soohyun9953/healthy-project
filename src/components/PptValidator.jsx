@@ -558,6 +558,14 @@ export default function PptValidator({ apiKey }) {
   const [checkOverflow, setCheckOverflow] = useState(true);
   const [checkFontConsistency, setCheckFontConsistency] = useState(true);
   const [checkParenMismatch, setCheckParenMismatch] = useState(true);
+  // 문서 정보 '만든 이' 검증 (PPTX 전용, 기본 기준값 KITC)
+  const [checkAuthor, setCheckAuthor] = useState(true);
+  const [expectedAuthor, setExpectedAuthor] = useState(() => {
+    try { return localStorage.getItem('ppt_validator_expected_author') || 'KITC'; } catch { return 'KITC'; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('ppt_validator_expected_author', expectedAuthor); } catch { /* 저장 불가 환경 무시 */ }
+  }, [expectedAuthor]);
 
   // 결과 데이터 저장
   const [typoResults, setTypoResults] = useState([]);
@@ -573,6 +581,8 @@ export default function PptValidator({ apiKey }) {
   const [overflowResults, setOverflowResults] = useState([]);
   const [fontResults, setFontResults] = useState([]);
   const [parenResults, setParenResults] = useState([]);
+  const [authorResults, setAuthorResults] = useState([]); // 파일별 만든 이 점검 [{ fileName, creator, lastModifiedBy, expected, ok, guide }]
+  const authorIssues = authorResults.filter(a => !a.ok);
   const [fileStats, setFileStats] = useState([]); // [{ name: '', typos: 0, numberingErrors: 0, altTextErrors: 0, forbiddenErrors: 0, engKoMixedErrors: 0, duplicateErrors: 0, startPage: 1, endPage: 1, totalSlides: 1 }]
   const [showHistory, setShowHistory] = useState(false);
   const [historyList, setHistoryList] = useState([]);
@@ -764,6 +774,7 @@ export default function PptValidator({ apiKey }) {
     setPiiResults([]);
     setOverflowResults([]);
     setFontResults([]);
+    setAuthorResults([]);
     setParenResults([]);
     setFileStats([]);
   };
@@ -793,6 +804,7 @@ export default function PptValidator({ apiKey }) {
     setPiiResults(record.piiResults || []);
     setOverflowResults(record.overflowResults || []);
     setFontResults(record.fontResults || []);
+    setAuthorResults(record.authorResults || []);
     setParenResults(record.parenResults || []);
     setFileStats(record.stats || []);
     setIsValidated(true);
@@ -830,7 +842,7 @@ export default function PptValidator({ apiKey }) {
   // PPTX 검증 핵심 프로세스
   const handleValidate = async () => {
     if (pptFiles.length === 0) return;
-    if (!checkTypos && !checkNumbering && !checkAltText && !checkForbiddenWords && !checkEngKoMixed && !check_duplicate_words && !checkPageRange && !checkPII && !checkOverflow && !checkFontConsistency && !checkParenMismatch) {
+    if (!checkTypos && !checkNumbering && !checkAltText && !checkForbiddenWords && !checkEngKoMixed && !check_duplicate_words && !checkPageRange && !checkPII && !checkOverflow && !checkFontConsistency && !checkParenMismatch && !checkAuthor) {
       alert('오탈자, 넘버링, 대체텍스트, 특정 단어, 영어/한글 혼용 단어, 동일 단어 중복, 페이지 범위, 개인정보 패턴, 텍스트 잘림, 폰트 통일성, 괄호 짝 불일치 분석 중 최소 하나 이상의 검증 옵션을 선택해야 합니다.');
       return;
     }
@@ -848,12 +860,25 @@ export default function PptValidator({ apiKey }) {
     const allOverflows = [];
     const allFontIssues = [];
     const allParenMismatches = [];
+    const allAuthors = [];
     const stats = [];
     const userDict = parseUserDictionary();
     const mergedDict = generate_conjugation_rules({ ...TYPO_DICTIONARY, ...userDict });
 
+    // 목록에 넣은 뒤 원본 파일이 바뀌면(저장·이동·이름 변경·동기화) 브라우저가 읽기를 거부함 → 그 파일만 건너뛰고 안내
+    const unreadableFiles = [];
+    const READ_FAIL_HELP = '파일을 목록에 넣은 뒤 PowerPoint 등에서 저장(덮어쓰기)·이동·이름 변경했거나, OneDrive 등에서 동기화 중이거나, 다른 프로그램이 파일을 잠근 경우에 생깁니다. 목록에서 해당 파일을 삭제한 뒤 다시 넣어 주세요.';
+    const isReadError = (e) => e && (e.name === 'NotReadableError' || e.name === 'NotFoundError' || /could not be read|permission problems/i.test(e.message || ''));
+
     try {
       for (const file of pptFiles) {
+        try {
+          await file.slice(0, 1).arrayBuffer();
+        } catch (readErr) {
+          console.warn(`파일 읽기 실패(${file.name}):`, readErr);
+          unreadableFiles.push(file.name);
+          continue;
+        }
         let fileTyposCount = 0;
         let fileNumErrorsCount = 0;
         let fileAltErrorsCount = 0;
@@ -2131,6 +2156,35 @@ export default function PptValidator({ apiKey }) {
           }
         }
 
+        // 7. 문서 정보 '만든 이' 검증: docProps/core.xml 의 dc:creator 가 기준값(예: KITC)과 같은지 확인
+        if (checkAuthor) {
+          const want = (expectedAuthor || '').trim();
+          let creator = '', lastModifiedBy = '';
+          try {
+            const coreFile = zip.file('docProps/core.xml');
+            if (coreFile) {
+              const coreDoc = new DOMParser().parseFromString(await coreFile.async('text'), 'application/xml');
+              creator = (coreDoc.getElementsByTagNameNS('*', 'creator')[0]?.textContent || '').trim();
+              lastModifiedBy = (coreDoc.getElementsByTagNameNS('*', 'lastModifiedBy')[0]?.textContent || '').trim();
+            }
+          } catch (coreErr) {
+            console.warn('docProps/core.xml 파싱 실패:', coreErr);
+          }
+          const ok = !!want && creator === want;
+          allAuthors.push({
+            fileName: file.name,
+            creator,
+            lastModifiedBy,
+            expected: want,
+            ok,
+            guide: ok
+              ? '만든 이가 기준값과 일치합니다.'
+              : (creator
+                ? `만든 이가 "${creator}"로 되어 있습니다. "${want}"로 바꿔야 합니다. (PowerPoint: 파일 › 정보 › 관련 사용자 › 만든 이, 또는 PPT 일괄편집의 문서 정보 옵션)`
+                : `만든 이가 비어 있습니다. "${want}"로 입력해야 합니다. (PowerPoint: 파일 › 정보 › 관련 사용자 › 만든 이, 또는 PPT 일괄편집의 문서 정보 옵션)`)
+          });
+        }
+
         let startPage = 1;
         try {
           const presXmlStr = await zip.file('ppt/presentation.xml').async('text');
@@ -2293,8 +2347,12 @@ export default function PptValidator({ apiKey }) {
       setOverflowResults(finalOverflows);
       setFontResults(finalFontIssues);
       setParenResults(finalParenMismatches);
+      setAuthorResults(allAuthors);
       setFileStats(stats);
       setIsValidated(true);
+      if (unreadableFiles.length > 0) {
+        alert(`다음 파일 ${unreadableFiles.length}개는 읽을 수 없어 검증에서 제외했습니다.\n\n${unreadableFiles.map(n => `• ${n}`).join('\n')}\n\n${READ_FAIL_HELP}`);
+      }
       setActiveResultTab('summary');
 
       persistValidationToHistory({
@@ -2311,11 +2369,14 @@ export default function PptValidator({ apiKey }) {
         piiResults: finalPii,
         overflowResults: finalOverflows,
         fontResults: finalFontIssues,
-        parenResults: finalParenMismatches
+        parenResults: finalParenMismatches,
+        authorResults: allAuthors
       });
     } catch (err) {
       console.error('검증 중 오류 발생:', err);
-      alert(`검증 오류 발생: ${err.message}`);
+      alert(isReadError(err)
+        ? `파일을 읽을 수 없어 검증을 마치지 못했습니다.\n\n${READ_FAIL_HELP}`
+        : `검증 오류 발생: ${err.message}`);
     } finally {
       setIsProcessing(false);
     }
@@ -2335,7 +2396,8 @@ export default function PptValidator({ apiKey }) {
       piiResults.length === 0 &&
       overflowResults.length === 0 &&
       fontResults.length === 0 &&
-      parenResults.length === 0
+      parenResults.length === 0 &&
+      authorResults.length === 0
     ) {
       alert('출력할 검증 결과 데이터가 존재하지 않습니다.');
       return;
@@ -2532,6 +2594,20 @@ export default function PptValidator({ apiKey }) {
       XLSX.utils.book_append_sheet(workbook, fontSheet, '폰트통일성_점검결과');
     }
 
+    // 11-1. 만든 이 점검 시트 데이터 구성
+    if (checkAuthor && authorResults.length > 0) {
+      const authorRows = authorResults.map((a, idx) => ({
+        '순번': idx + 1,
+        '대상 파일명': a.fileName,
+        '기준 만든 이': a.expected,
+        '현재 만든 이': a.creator || '(비어 있음)',
+        '마지막으로 수정한 사람': a.lastModifiedBy || '(비어 있음)',
+        '결과': a.ok ? '일치' : '불일치',
+        '가이드': a.guide
+      }));
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(authorRows), '만든이_점검결과');
+    }
+
     // 12. 괄호 짝 불일치 시트 데이터 구성
     if (checkParenMismatch) {
       const parenRows = parenResults.map((p, idx) => ({
@@ -2655,7 +2731,8 @@ export default function PptValidator({ apiKey }) {
                   (record.altTextResults?.length || 0) + (record.forbiddenResults?.length || 0) +
                   (record.engKoMixedResults?.length || 0) + (record.duplicateResults?.length || 0) +
                   (record.macImageResults?.length || 0) + (record.piiResults?.length || 0) +
-                  (record.overflowResults?.length || 0) + (record.fontResults?.length || 0) + (record.parenResults?.length || 0);
+                  (record.overflowResults?.length || 0) + (record.fontResults?.length || 0) + (record.parenResults?.length || 0) +
+                  (record.authorResults || []).filter(a => !a.ok).length;
                 return (
                   <div key={record.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'rgba(255,255,255,0.02)', border: '1px solid var(--panel-border)', borderRadius: '10px' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', overflow: 'hidden' }}>
@@ -3312,6 +3389,48 @@ export default function PptValidator({ apiKey }) {
                 </div>
               </div>
 
+              {/* 11-1. 문서 정보 만든 이 검증 - PPTX 전용 */}
+              <div
+                data-testid="check-author"
+                onClick={() => setCheckAuthor(prev => !prev)}
+                style={{
+                  background: checkAuthor ? 'rgba(20, 184, 166, 0.05)' : 'rgba(255, 255, 255, 0.01)',
+                  border: checkAuthor ? '1px solid rgba(20, 184, 166, 0.4)' : '1px solid var(--panel-border)',
+                  borderRadius: '10px',
+                  padding: '12px 16px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  transition: 'all 0.2s ease'
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={checkAuthor}
+                  onChange={(e) => {
+                    e.stopPropagation();
+                    setCheckAuthor(e.target.checked);
+                  }}
+                  style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#14b8a6' }}
+                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+                  <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>문서 정보 '만든 이' 검증 <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>(PPTX 전용)</span></span>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    파일 속성의 만든 이가
+                    <input
+                      data-testid="expected-author"
+                      value={expectedAuthor}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setExpectedAuthor(e.target.value)}
+                      placeholder="KITC"
+                      style={{ width: '90px', padding: '2px 6px', fontSize: '12px', fontWeight: 700, borderRadius: '4px', border: '1px solid var(--panel-border)', background: 'rgba(0,0,0,0.25)', color: 'var(--text-primary)', fontFamily: 'inherit' }}
+                    />
+                    인지 확인 (대소문자 구분)
+                  </span>
+                </div>
+              </div>
+
               {/* 12. 괄호 짝 불일치 검출 */}
               <div
                 onClick={() => setCheckParenMismatch(prev => !prev)}
@@ -3791,6 +3910,10 @@ TBD
               <span style={{ fontSize: '13px', color: checkFontConsistency ? '#c084fc' : 'var(--text-muted)', fontWeight: 600 }}>폰트 불일치 건수</span>
               <span style={{ fontSize: '24px', fontWeight: 900, color: checkFontConsistency ? '#a855f7' : 'var(--text-muted)' }}>{checkFontConsistency ? `${fontResults.length}건` : '비활성'}</span>
             </div>
+            <div style={{ background: checkAuthor ? 'rgba(20, 184, 166, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkAuthor ? '1px solid rgba(20, 184, 166, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span style={{ fontSize: '13px', color: checkAuthor ? '#2dd4bf' : 'var(--text-muted)', fontWeight: 600 }}>만든 이 불일치 파일</span>
+              <span data-testid="author-issue-count" style={{ fontSize: '24px', fontWeight: 900, color: checkAuthor ? '#14b8a6' : 'var(--text-muted)' }}>{checkAuthor ? `${authorIssues.length}건` : '비활성'}</span>
+            </div>
             <div style={{ background: checkParenMismatch ? 'rgba(234, 179, 8, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkParenMismatch ? '1px solid rgba(234, 179, 8, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <span style={{ fontSize: '13px', color: checkParenMismatch ? '#facc15' : 'var(--text-muted)', fontWeight: 600 }}>괄호 짝 불일치 건수</span>
               <span style={{ fontSize: '24px', fontWeight: 900, color: checkParenMismatch ? '#eab308' : 'var(--text-muted)' }}>{checkParenMismatch ? `${parenResults.length}건` : '비활성'}</span>
@@ -4100,6 +4223,27 @@ TBD
                   }}
                 >
                   🔤 폰트 불일치 ({fontResults.length})
+                </button>
+              )}
+              {checkAuthor && (
+                <button
+                  data-testid="tab-author"
+                  onClick={() => setActiveResultTab('author')}
+                  style={{
+                    padding: '8px 16px',
+                    background: activeResultTab === 'author' ? 'rgba(20, 184, 166, 0.1)' : 'transparent',
+                    border: 'none',
+                    borderRadius: '6px',
+                    color: activeResultTab === 'author' ? '#14b8a6' : 'var(--text-muted)',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '13.5px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  👤 만든 이 ({authorIssues.length})
                 </button>
               )}
               {checkParenMismatch && (
@@ -4838,6 +4982,43 @@ TBD
                               "{o.text}"<br />
                               <span style={{ fontSize: '11.5px' }}>{o.guide}</span>
                             </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeResultTab === 'author' && (
+              <div style={{ marginTop: '16px' }} data-testid="author-results">
+                {authorResults.length === 0 ? (
+                  <div style={{ padding: '40px 0', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13.5px' }}>
+                    검사한 PPTX 파일이 없습니다.
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+                      <thead>
+                        <tr style={{ borderBottom: '2px solid var(--panel-border)', color: 'var(--text-secondary)' }}>
+                          <th style={{ padding: '12px 8px', fontWeight: 700, width: '240px' }}>파일명</th>
+                          <th style={{ padding: '12px 8px', fontWeight: 700, width: '80px' }}>결과</th>
+                          <th style={{ padding: '12px 8px', fontWeight: 700, width: '120px' }}>기준 만든 이</th>
+                          <th style={{ padding: '12px 8px', fontWeight: 700, width: '140px' }}>현재 만든 이</th>
+                          <th style={{ padding: '12px 8px', fontWeight: 700, width: '140px' }}>마지막으로 수정한 사람</th>
+                          <th style={{ padding: '12px 8px', fontWeight: 700 }}>가이드</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {authorResults.map((a, idx) => (
+                          <tr key={idx} style={{ borderBottom: '1px solid var(--panel-border)' }} className="table-row-hover">
+                            <td style={{ padding: '12px 8px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '240px' }} title={a.fileName}>{a.fileName}</td>
+                            <td style={{ padding: '12px 8px', fontWeight: 800, color: a.ok ? 'var(--success-color)' : '#ef4444' }}>{a.ok ? '일치' : '불일치'}</td>
+                            <td style={{ padding: '12px 8px', color: 'var(--text-secondary)', fontWeight: 700 }}>{a.expected}</td>
+                            <td style={{ padding: '12px 8px', color: a.ok ? 'var(--text-primary)' : '#14b8a6', fontWeight: 700 }}>{a.creator || '(비어 있음)'}</td>
+                            <td style={{ padding: '12px 8px', color: 'var(--text-secondary)' }}>{a.lastModifiedBy || '(비어 있음)'}</td>
+                            <td style={{ padding: '12px 8px', color: 'var(--text-secondary)' }}>{a.guide}</td>
                           </tr>
                         ))}
                       </tbody>
