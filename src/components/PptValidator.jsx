@@ -3732,409 +3732,78 @@ TBD
             </button>
           </div>
 
-          {/* 종합 요약 카드 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: '16px' }}>
-            <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: 'var(--text-secondary)', fontWeight: 600 }}>검증 파일 수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: 'var(--text-primary)' }}>{pptFiles.length}개 파일</span>
-            </div>
-            <div style={{ background: checkTypos ? 'rgba(239, 68, 68, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkTypos ? '1px solid rgba(239, 68, 68, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkTypos ? '#f87171' : 'var(--text-muted)', fontWeight: 600 }}>검출된 오탈자 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkTypos ? '#ef4444' : 'var(--text-muted)' }}>{checkTypos ? `${typoResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkNumbering ? 'rgba(245, 158, 11, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkNumbering ? '1px solid rgba(245, 158, 11, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkNumbering ? '#fbbf24' : 'var(--text-muted)', fontWeight: 600 }}>넘버링 위반 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkNumbering ? '#f59e0b' : 'var(--text-muted)' }}>{checkNumbering ? `${numberingResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkAltText ? 'rgba(6, 182, 212, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkAltText ? '1px solid rgba(6, 182, 212, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkAltText ? '#22d3ee' : 'var(--text-muted)', fontWeight: 600 }}>대체텍스트 검출 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkAltText ? '#06b6d4' : 'var(--text-muted)' }}>{checkAltText ? `${altTextResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkForbiddenWords ? 'rgba(236, 72, 153, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkForbiddenWords ? '1px solid rgba(236, 72, 153, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkForbiddenWords ? '#f472b6' : 'var(--text-muted)', fontWeight: 600 }}>특정 단어 검출 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkForbiddenWords ? '#ec4899' : 'var(--text-muted)' }}>{checkForbiddenWords ? `${forbiddenResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkEngKoMixed ? 'rgba(99, 102, 241, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkEngKoMixed ? '1px solid rgba(99, 102, 241, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkEngKoMixed ? '#818cf8' : 'var(--text-muted)', fontWeight: 600 }}>영한 혼용 검출 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkEngKoMixed ? '#6366f1' : 'var(--text-muted)' }}>{checkEngKoMixed ? `${engKoMixedResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: check_duplicate_words ? 'rgba(249, 115, 22, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: check_duplicate_words ? '1px solid rgba(249, 115, 22, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: check_duplicate_words ? '#fb923c' : 'var(--text-muted)', fontWeight: 600 }}>동일 단어 중복 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: check_duplicate_words ? '#f97316' : 'var(--text-muted)' }}>{check_duplicate_words ? `${duplicate_results.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkMacImages ? 'rgba(16, 185, 129, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkMacImages ? '1px solid rgba(16, 185, 129, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkMacImages ? '#34d399' : 'var(--text-muted)', fontWeight: 600 }}>맥 이미지 누락 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkMacImages ? '#10b981' : 'var(--text-muted)' }}>{checkMacImages ? `${macImageResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkPII ? 'rgba(244, 63, 94, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkPII ? '1px solid rgba(244, 63, 94, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkPII ? '#fb7185' : 'var(--text-muted)', fontWeight: 600 }}>개인정보 패턴 검출 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkPII ? '#f43f5e' : 'var(--text-muted)' }}>{checkPII ? `${piiResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkOverflow ? 'rgba(249, 115, 22, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkOverflow ? '1px solid rgba(249, 115, 22, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkOverflow ? '#fb923c' : 'var(--text-muted)', fontWeight: 600 }}>텍스트 잘림 위험 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkOverflow ? '#f97316' : 'var(--text-muted)' }}>{checkOverflow ? `${overflowResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkFontConsistency ? 'rgba(168, 85, 247, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkFontConsistency ? '1px solid rgba(168, 85, 247, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkFontConsistency ? '#c084fc' : 'var(--text-muted)', fontWeight: 600 }}>폰트 불일치 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkFontConsistency ? '#a855f7' : 'var(--text-muted)' }}>{checkFontConsistency ? `${fontResults.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkAuthor ? 'rgba(20, 184, 166, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkAuthor ? '1px solid rgba(20, 184, 166, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkAuthor ? '#2dd4bf' : 'var(--text-muted)', fontWeight: 600 }}>만든 이 불일치 파일</span>
-              <span data-testid="author-issue-count" style={{ fontSize: '24px', fontWeight: 900, color: checkAuthor ? '#14b8a6' : 'var(--text-muted)' }}>{checkAuthor ? `${authorIssues.length}건` : '비활성'}</span>
-            </div>
-            <div style={{ background: checkParenMismatch ? 'rgba(234, 179, 8, 0.05)' : 'rgba(255, 255, 255, 0.01)', border: checkParenMismatch ? '1px solid rgba(234, 179, 8, 0.15)' : '1px solid var(--panel-border)', padding: '16px 20px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '13px', color: checkParenMismatch ? '#facc15' : 'var(--text-muted)', fontWeight: 600 }}>괄호 짝 불일치 건수</span>
-              <span style={{ fontSize: '24px', fontWeight: 900, color: checkParenMismatch ? '#eab308' : 'var(--text-muted)' }}>{checkParenMismatch ? `${parenResults.length}건` : '비활성'}</span>
-            </div>
-            {(() => {
-              const invalidCount = pageRangeResults.filter(p => p.isContinuous === false).length;
-              const hasData = pageRangeResults.length > 0;
-              const isAllValid = hasData && invalidCount === 0;
-
-              return (
-                <div 
-                  onClick={() => hasData && setActiveResultTab('pageRange')}
-                  style={{ 
-                    background: !hasData 
-                      ? 'rgba(255, 255, 255, 0.01)' 
-                      : isAllValid 
-                        ? 'rgba(16, 185, 129, 0.05)' 
-                        : 'rgba(239, 68, 68, 0.05)', 
-                    border: !hasData 
-                      ? '1px solid var(--panel-border)' 
-                      : isAllValid 
-                        ? '1px solid rgba(16, 185, 129, 0.2)' 
-                        : '1px solid rgba(239, 68, 68, 0.25)', 
-                    padding: '16px 20px', 
-                    borderRadius: '12px', 
-                    display: 'flex', 
-                    flexDirection: 'column', 
-                    gap: '6px',
-                    cursor: hasData ? 'pointer' : 'default',
-                    transition: 'all 0.2s ease'
-                  }}
-                  title={hasData ? "클릭 시 페이지 범위 분석 탭으로 이동" : ""}
-                >
-                  <span style={{ 
-                    fontSize: '13px', 
-                    color: !hasData 
-                      ? 'var(--text-muted)' 
-                      : isAllValid 
-                        ? '#34d399' 
-                        : '#f87171', 
-                    fontWeight: 600 
-                  }}>
-                    페이지범위 분석결과
-                  </span>
-                  <span style={{ 
-                    fontSize: '24px', 
-                    fontWeight: 900, 
-                    color: !hasData 
-                      ? 'var(--text-muted)' 
-                      : isAllValid 
-                        ? '#10b981' 
-                        : '#ef4444' 
-                  }}>
-                    {!hasData ? '-' : isAllValid ? '정상 (0건)' : `비정상 ${invalidCount}건`}
-                  </span>
+          {/* 종합 요약 카드: 카드를 누르면 아래에 해당 상세 결과 표시 (별도 탭 줄 없음) */}
+          {(() => {
+            const invalidRange = pageRangeResults.filter(p => p.isContinuous === false).length;
+            const hasRange = pageRangeResults.length > 0;
+            const rangeOk = hasRange && invalidRange === 0;
+            const cnt = (on, n) => (on ? `${n}건` : '비활성');
+            const cards = [
+              { key: 'summary', label: '파일별 점검 요약', value: `${pptFiles.length}개 파일`, on: true, color: '#94a3b8', light: '#cbd5e1' },
+              { key: 'typo', label: '오탈자', value: cnt(checkTypos, typoResults.length), on: checkTypos, color: '#ef4444', light: '#f87171' },
+              { key: 'numbering', label: '넘버링 위반', value: cnt(checkNumbering, numberingResults.length), on: checkNumbering, color: '#f59e0b', light: '#fbbf24' },
+              { key: 'altText', label: '대체텍스트', value: cnt(checkAltText, altTextResults.length), on: checkAltText, color: '#06b6d4', light: '#22d3ee' },
+              { key: 'forbidden', label: '특정 단어', value: cnt(checkForbiddenWords, forbiddenResults.length), on: checkForbiddenWords, color: '#ec4899', light: '#f472b6' },
+              { key: 'engKoMixed', label: '영한 혼용', value: cnt(checkEngKoMixed, engKoMixedResults.length), on: checkEngKoMixed, color: '#6366f1', light: '#818cf8' },
+              { key: 'duplicate', label: '동일 단어 중복', value: cnt(check_duplicate_words, duplicate_results.length), on: check_duplicate_words, color: '#f97316', light: '#fb923c' },
+              { key: 'macImages', label: '맥 이미지 누락', value: cnt(checkMacImages, macImageResults.length), on: checkMacImages, color: '#10b981', light: '#34d399' },
+              { key: 'pii', label: '개인정보 패턴', value: cnt(checkPII, piiResults.length), on: checkPII, color: '#f43f5e', light: '#fb7185' },
+              { key: 'overflow', label: '텍스트 잘림 위험', value: cnt(checkOverflow, overflowResults.length), on: checkOverflow, color: '#f97316', light: '#fb923c' },
+              { key: 'font', label: '폰트 불일치', value: cnt(checkFontConsistency, fontResults.length), on: checkFontConsistency, color: '#a855f7', light: '#c084fc' },
+              { key: 'author', label: '만든 이 불일치 파일', value: cnt(checkAuthor, authorIssues.length), on: checkAuthor, color: '#14b8a6', light: '#2dd4bf', testId: 'author-issue-count' },
+              { key: 'paren', label: '괄호 짝 불일치', value: cnt(checkParenMismatch, parenResults.length), on: checkParenMismatch, color: '#eab308', light: '#facc15' },
+              {
+                key: 'pageRange', label: '페이지 범위', on: checkPageRange,
+                value: !checkPageRange ? '비활성' : !hasRange ? '-' : rangeOk ? '정상' : `비정상 ${invalidRange}건`,
+                color: rangeOk || !hasRange ? '#10b981' : '#ef4444', light: rangeOk || !hasRange ? '#34d399' : '#f87171'
+              }
+            ];
+            const alpha = (hex, a) => {
+              const n = parseInt(hex.slice(1), 16);
+              return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+            };
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>카드를 누르면 아래에 상세 결과가 표시됩니다.</span>
+                <div data-testid="summary-cards" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '12px' }}>
+                  {cards.map(c => {
+                    const active = activeResultTab === c.key;
+                    return (
+                      <button
+                        key={c.key}
+                        type="button"
+                        data-testid={`card-${c.key}`}
+                        aria-pressed={active}
+                        disabled={!c.on}
+                        onClick={() => setActiveResultTab(c.key)}
+                        title={c.on ? `${c.label} 상세 결과 보기` : '검증 옵션에서 꺼져 있습니다'}
+                        style={{
+                          textAlign: 'left',
+                          fontFamily: 'inherit',
+                          background: !c.on ? 'rgba(255, 255, 255, 0.01)' : alpha(c.color, active ? 0.16 : 0.05),
+                          border: !c.on ? '1px solid var(--panel-border)' : `${active ? 2 : 1}px solid ${alpha(c.color, active ? 0.9 : 0.2)}`,
+                          boxShadow: active ? `0 0 0 3px ${alpha(c.color, 0.15)}` : 'none',
+                          padding: active ? '13px 17px' : '14px 18px',
+                          borderRadius: '12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px',
+                          cursor: c.on ? 'pointer' : 'default',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        <span style={{ fontSize: '12.5px', color: c.on ? c.light : 'var(--text-muted)', fontWeight: 700 }}>{c.label}</span>
+                        <span data-testid={c.testId} style={{ fontSize: '22px', fontWeight: 900, color: !c.on ? 'var(--text-muted)' : (c.key === 'summary' ? 'var(--text-primary)' : c.color) }}>{c.value}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-              );
-            })()}
-          </div>
+              </div>
+            );
+          })()}
 
-          {/* 결과 상세 확인 테이블 탭 */}
-          <div style={{ marginTop: '10px' }}>
-            <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--panel-border)', paddingBottom: '10px' }}>
-              <button 
-                onClick={() => setActiveResultTab('summary')}
-                style={{
-                  padding: '8px 16px',
-                  background: activeResultTab === 'summary' ? 'rgba(255,255,255,0.06)' : 'transparent',
-                  border: 'none',
-                  borderRadius: '6px',
-                  color: activeResultTab === 'summary' ? 'var(--text-primary)' : 'var(--text-muted)',
-                  cursor: 'pointer',
-                  fontWeight: 700,
-                  fontSize: '13.5px'
-                }}
-              >
-                📊 파일별 점검 요약
-              </button>
-              {checkTypos && (
-                <button 
-                  onClick={() => setActiveResultTab('typo')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'typo' ? 'rgba(239, 68, 68, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'typo' ? '#ef4444' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  ❌ 오탈자 ({typoResults.length})
-                </button>
-              )}
-              {checkNumbering && (
-                <button 
-                  onClick={() => setActiveResultTab('numbering')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'numbering' ? 'rgba(245, 158, 11, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'numbering' ? '#f59e0b' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  ⚠️ 넘버링 규칙성 ({numberingResults.length})
-                </button>
-              )}
-              {checkAltText && (
-                <button 
-                  onClick={() => setActiveResultTab('altText')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'altText' ? 'rgba(6, 182, 212, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'altText' ? '#06b6d4' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  🖼️ 대체텍스트 검색 ({altTextResults.length})
-                </button>
-              )}
-              {checkForbiddenWords && (
-                <button 
-                  onClick={() => setActiveResultTab('forbidden')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'forbidden' ? 'rgba(236, 72, 153, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'forbidden' ? '#ec4899' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  🔍 특정 단어 검출 ({forbiddenResults.length})
-                </button>
-              )}
-              {checkEngKoMixed && (
-                <button 
-                  onClick={() => setActiveResultTab('engKoMixed')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'engKoMixed' ? 'rgba(99, 102, 241, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'engKoMixed' ? '#6366f1' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  🔤 영한 혼용 단어 ({engKoMixedResults.length})
-                </button>
-              )}
-              {check_duplicate_words && (
-                <button 
-                  onClick={() => setActiveResultTab('duplicate')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'duplicate' ? 'rgba(249, 115, 22, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'duplicate' ? '#f97316' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  🔁 동일 단어 중복 ({duplicate_results.length})
-                </button>
-              )}
-              {checkPageRange && (
-                <button 
-                  onClick={() => setActiveResultTab('pageRange')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'pageRange' ? 'rgba(20, 184, 166, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'pageRange' ? '#14b8a6' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  📄 페이지 범위 분석 ({pageRangeResults.length})
-                  {pageRangeResults.filter(p => p.isContinuous === false).length > 0 && (
-                    <span style={{
-                      marginLeft: '6px',
-                      padding: '2px 7px',
-                      borderRadius: '10px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      background: '#ef4444',
-                      color: 'white'
-                    }}>
-                      비정상 {pageRangeResults.filter(p => p.isContinuous === false).length}개
-                    </span>
-                  )}
-                </button>
-              )}
-              {checkMacImages && (
-                <button 
-                  onClick={() => setActiveResultTab('macImages')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'macImages' ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'macImages' ? '#10b981' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  🖼️ 맥 이미지 누락 ({macImageResults.length})
-                </button>
-              )}
-              {checkPII && (
-                <button
-                  onClick={() => setActiveResultTab('pii')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'pii' ? 'rgba(244, 63, 94, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'pii' ? '#f43f5e' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  🔒 개인정보 패턴 ({piiResults.length})
-                </button>
-              )}
-              {checkOverflow && (
-                <button
-                  onClick={() => setActiveResultTab('overflow')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'overflow' ? 'rgba(249, 115, 22, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'overflow' ? '#f97316' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  ✂️ 텍스트 잘림 위험 ({overflowResults.length})
-                </button>
-              )}
-              {checkFontConsistency && (
-                <button
-                  onClick={() => setActiveResultTab('font')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'font' ? 'rgba(168, 85, 247, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'font' ? '#a855f7' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  🔤 폰트 불일치 ({fontResults.length})
-                </button>
-              )}
-              {checkAuthor && (
-                <button
-                  data-testid="tab-author"
-                  onClick={() => setActiveResultTab('author')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'author' ? 'rgba(20, 184, 166, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'author' ? '#14b8a6' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  👤 만든 이 ({authorIssues.length})
-                </button>
-              )}
-              {checkParenMismatch && (
-                <button
-                  onClick={() => setActiveResultTab('paren')}
-                  style={{
-                    padding: '8px 16px',
-                    background: activeResultTab === 'paren' ? 'rgba(234, 179, 8, 0.1)' : 'transparent',
-                    border: 'none',
-                    borderRadius: '6px',
-                    color: activeResultTab === 'paren' ? '#eab308' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  ( ) 괄호 짝 불일치 ({parenResults.length})
-                </button>
-              )}
-            </div>
+          {/* 결과 상세 (선택한 카드의 내용) */}
+          <div style={{ marginTop: '6px' }}>
 
             {/* 탭 1: 파일별 점검 요약 */}
             {activeResultTab === 'summary' && (
