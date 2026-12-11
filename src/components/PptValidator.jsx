@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { classifyHeaderBoxes, analyzeTocNumbering, isHeaderPosition } from '../utils/tocNumberingRules';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { extractStructuredFileContent } from '../utils/fileExtractor.js';
@@ -1605,7 +1606,7 @@ export default function PptValidator({ apiKey }) {
 
               if (textContent) {
                 const isTitleShape = phType === 'title' || phType === 'ctrTitle' || shapeName.includes('제목') || shapeName.toLowerCase().includes('title');
-                shapes.push({ x, y, cx, cy, text: textContent, shapeName, phType, isTitleShape });
+                shapes.push({ x, y, cx, cy, text: textContent, shapeName, phType, hasPh, isTitleShape });
                 if (!slides_text_map[slideNum]) {
                   slides_text_map[slideNum] = [];
                 }
@@ -2076,6 +2077,9 @@ export default function PptValidator({ apiKey }) {
 
             slideList.push({
               slideNum,
+              headerCands: shapes
+                .map(sh => ({ text: sh.text, x: sh.x, y: sh.y, hasPh: !!sh.hasPh, isTitle: !!sh.isTitleShape }))
+                .filter(c => isHeaderPosition(c)),
               level1: level1Text,
               level2: level2Text,
               level3: level3Text,
@@ -2160,374 +2164,23 @@ export default function PptValidator({ apiKey }) {
           totalSlides: slideFiles.length
         });
 
-        // 💡 [규칙 1~6] 표준 상단 넘버링 규칙 정밀 검증
+        // 💡 표준 상단 목차 넘버링 검증 (1단계 x. / 2단계 x.x / 3단계 x.x.x / 4단계 > 세부)
+        // PPT 일괄편집 옵션 G의 자동 수정과 같은 규칙 엔진(tocNumberingRules)을 사용
         if (checkNumbering) {
-          let lastL1Val = null;
-          let lastL1Text = '';
-          let lastL2NumStr = null;
-          let lastL2SubVal = null;
-          let lastL3NumStr = null;
-          let lastL3L2Prefix = null;
-          let lastL3SubVal = null;
-          let lastAltInfo = null;
-
-          const roman_map = { I:1, II:2, III:3, IV:4, V:5, VI:6, VII:7, VIII:8, IX:9, X:10 };
-          const roman_regex = /^\s*(I|II|III|IV|V|VI|VII|VIII|IX|X)[\.\s]/i;
-          const num_regex = /^\s*([0-9]+(\.[0-9]+)*)[\s\.]/;
-
-          for (let i = 0; i < slideList.length; i++) {
-            const slide = slideList[i];
-            const { level1, level2, level3, rightTitle } = slide;
-
-            // 1) 1레벨(우측 대주제) 검증
-            let currentL1Val = null;
-            if (level1) {
-              const rM = level1.match(roman_regex);
-              const nM = level1.match(num_regex);
-              if (rM) {
-                currentL1Val = roman_map[rM[1].toUpperCase()] || null;
-              } else if (nM) {
-                currentL1Val = parseInt(nM[1], 10);
-              }
-
-              if (currentL1Val !== null && lastL1Val !== null && currentL1Val !== lastL1Val) {
-                if (currentL1Val !== lastL1Val + 1) {
-                  allNumberings.push({
-                    fileName: file.name,
-                    slideNum: slide.slideNum,
-                    area: '1레벨 (우측 대주제)',
-                    text: level1,
-                    error: `대주제(1레벨) 순차성 단절`,
-                    guide: `대주제 장 번호가 순차적으로 1씩 증가하지 않고 단절되었습니다. (이전: ${lastL1Val}장 ➜ 현재: ${currentL1Val}장)`
-                  });
-                  fileNumErrorsCount++;
-                }
-              }
-              if (currentL1Val !== null) {
-                lastL1Val = currentL1Val;
-                lastL1Text = level1;
-              }
-            }
-
-            // 💡 1) 2레벨(좌측상단 중분류) 검증: " " (공백)은 아무것도 없는 것으로 인식!
-            const cleanL2 = (level2 || '').trim();
-            const m2 = cleanL2 ? cleanL2.match(num_regex) : null;
-            const l2Parts = (m2 && m2[1].split('.').length === 2) ? m2[1].split('.').map(n => parseInt(n, 10)) : null;
-
-            if (l2Parts) {
-              const majorPart = l2Parts[0];
-              const subPart = l2Parts[1];
-              const l2NumStr = m2[1];
-
-              // 1레벨(대주제)과 상위 계층 일치 검증
-              if (lastL1Val !== null && majorPart !== lastL1Val) {
-                allNumberings.push({
-                  fileName: file.name,
-                  slideNum: slide.slideNum,
-                  area: '2레벨 (좌측상단 중분류)',
-                  text: cleanL2,
-                  error: `2레벨 상위 계층 불일치 (${l2NumStr})`,
-                  guide: `현재 대주제(1레벨) 번호는 "${lastL1Val}"인데, 중분류(2레벨)의 앞자리 번호는 "${majorPart}"로 서로 모순됩니다.`
-                });
-                fileNumErrorsCount++;
-              }
-
-              // 동일 1레벨 내에서 2레벨 순차 증가 검증
-              if (lastL2NumStr && l2NumStr !== lastL2NumStr) {
-                const prevParts = lastL2NumStr.split('.').map(n => parseInt(n, 10));
-                if (prevParts[0] === majorPart && subPart !== lastL2SubVal + 1) {
-                  allNumberings.push({
-                    fileName: file.name,
-                    slideNum: slide.slideNum,
-                    area: '2레벨 (좌측상단 중분류)',
-                    text: cleanL2,
-                    error: `2레벨 중분류 순차성 단절 (${l2NumStr})`,
-                    guide: `중분류 일련번호가 순차적으로 증가하지 않고 단절되었습니다. (이전: ${lastL2NumStr} ➜ 현재: ${l2NumStr})`
-                  });
-                  fileNumErrorsCount++;
-                }
-              }
-
-              lastL2NumStr = l2NumStr;
-              lastL2SubVal = subPart;
-            }
-
-            // 💡 2) 3레벨(좌측하단 소분류/메인타이틀) 검증
-            // [사용자 규칙] 2레벨이 없는 것은 3레벨에 X.X 형태로 순차적으로 넘버링되는 것이 규칙!
-            const cleanL3 = (level3 || '').trim();
-
-            if (cleanL3) {
-              const m3 = cleanL3.match(num_regex);
-              const altMatch = cleanL3.match(/\((\d+)\/(\d+)\)\s*$/);
-              const pureTitle = cleanL3.replace(/\s*\(\d+\/\d+\)\s*$/, '').trim();
-              const l3MainTitle = pureTitle.split('>')[0].trim();
-              const l4SubTopic = pureTitle.includes('>') ? pureTitle.split('>').slice(1).join('>').trim() : '';
-
-              if (m3) {
-                const rawNum = m3[1];
-                const parts = rawNum.split('.').map(n => parseInt(n, 10));
-
-                // 💡 [규칙 반영] 2레벨이 없는 슬라이드는 3레벨에 X.X 형태로 순차적으로 넘버링되는 것이 규칙!
-                if (parts.length === 2) {
-                  const majorPart = parts[0];
-                  const subPart = parts[1];
-
-                  // 1레벨(대주제)과 상위 번호 일치 검증
-                  if (lastL1Val !== null && majorPart !== lastL1Val) {
-                    allNumberings.push({
-                      fileName: file.name,
-                      slideNum: slide.slideNum,
-                      area: '3레벨 (좌측하단 소분류)',
-                      text: cleanL3,
-                      error: `상위 계층 불일치 (${rawNum})`,
-                      guide: `현재 대주제(1레벨) 번호는 "${lastL1Val}"인데, 제목 번호의 앞자리는 "${majorPart}"입니다.`
-                    });
-                    fileNumErrorsCount++;
-                  }
-
-                  // 3레벨에 온 X.X 형태의 순차적 넘버링 검증
-                  if (lastL2NumStr && rawNum !== lastL2NumStr) {
-                    const prevParts = lastL2NumStr.split('.').map(n => parseInt(n, 10));
-                    if (prevParts[0] === majorPart && subPart !== lastL2SubVal + 1) {
-                      allNumberings.push({
-                        fileName: file.name,
-                        slideNum: slide.slideNum,
-                        area: '3레벨 (좌측하단 소분류)',
-                        text: cleanL3,
-                        error: `2레벨 순차성 단절 (${rawNum})`,
-                        guide: `2레벨 없는 슬라이드의 3레벨 일련번호(X.X)가 순차적으로 증가하지 않고 단절되었습니다. (이전: ${lastL2NumStr} ➜ 현재: ${rawNum})`
-                      });
-                      fileNumErrorsCount++;
-                    }
-                  }
-
-                  // 3레벨의 X.X가 2레벨 및 3레벨 상태로 승계됨
-                  lastL2NumStr = rawNum;
-                  lastL2SubVal = subPart;
-                  lastL3NumStr = rawNum;
-                  lastL3L2Prefix = rawNum;
-                  lastL3SubVal = null;
-                  if (altMatch) {
-                    lastAltInfo = { pureTitle, l3MainTitle, l4SubTopic, curPage: parseInt(altMatch[1], 10), totPage: parseInt(altMatch[2], 10) };
-                  } else {
-                    lastAltInfo = { pureTitle, l3MainTitle, l4SubTopic, curPage: 1, totPage: 1 };
-                  }
-
-                } else if (parts.length >= 3) {
-                  // 일반적인 3레벨 X.X.X 형태
-                  const l2Prefix = `${parts[0]}.${parts[1]}`;
-                  const l3SubVal = parts[2];
-
-                  // 2레벨과의 상위 계층 번호 일치 검증 (슬라이드에 명시적 2레벨이 있는 경우)
-                  if (cleanL2 && lastL2NumStr && l2Prefix !== lastL2NumStr) {
-                    allNumberings.push({
-                      fileName: file.name,
-                      slideNum: slide.slideNum,
-                      area: '3레벨 (좌측하단 소분류)',
-                      text: cleanL3,
-                      error: `3레벨 상위 계층 불일치 (${rawNum})`,
-                      guide: `소제목 번호("${rawNum}")의 상위 계층은 "${l2Prefix}"이나, 현재 중분류는 "${lastL2NumStr}"입니다.`
-                    });
-                    fileNumErrorsCount++;
-                  }
-
-                  // 3레벨 번호의 l2Prefix를 통해 2레벨 상시 동기화
-                  lastL2NumStr = l2Prefix;
-                  lastL2SubVal = parts[1];
-
-                  // 💡 2레벨 변경 감지: 3레벨 접두사(l2Prefix) 기준!
-                  const isL2Changed = lastL3L2Prefix !== null && l2Prefix !== lastL3L2Prefix;
-
-                  if (isL2Changed) {
-                    // 2레벨 자체의 순차성 점검 (동일 1레벨 내에서 2레벨이 1씩 증가하는지)
-                    const prevL2Parts = lastL3L2Prefix.split('.').map(n => parseInt(n, 10));
-                    if (prevL2Parts[0] === parts[0]) {
-                      const prevSub = prevL2Parts[1];
-                      const curSub = parts[1];
-                      if (curSub !== prevSub + 1) {
-                        allNumberings.push({
-                          fileName: file.name,
-                          slideNum: slide.slideNum,
-                          area: '2레벨 (중분류 번호)',
-                          text: cleanL3,
-                          error: `2레벨 중분류 순차성 단절 (${l2Prefix})`,
-                          guide: `중분류 일련번호가 순차적으로 증가하지 않고 단절되었습니다. (이전: ${lastL3L2Prefix} ➜ 현재: ${l2Prefix})`
-                        });
-                        fileNumErrorsCount++;
-                      }
-                    }
-
-                    // 새로운 2레벨 하위의 첫 3레벨 소분류 시작 번호 점검 (.1 권장, 단 선행 2레벨 단독 슬라이드가 있었던 경우 .2 허용)
-                    const hasPriorL2Standalone = (lastL3NumStr === l2Prefix) || (lastL3SubVal === null);
-                    const isValidStartVal = (l3SubVal === 1) || (l3SubVal === 2 && hasPriorL2Standalone);
-
-                    if (!isValidStartVal) {
-                      allNumberings.push({
-                        fileName: file.name,
-                        slideNum: slide.slideNum,
-                        area: '3레벨 (좌측하단 소분류)',
-                        text: cleanL3,
-                        error: `3레벨 소분류 시작 번호 오류 (${rawNum})`,
-                        guide: `중분류가 변경("${lastL3L2Prefix}" ➜ "${l2Prefix}")된 후 첫 소분류는 "${l2Prefix}.1"부터 순차 시작해야 합니다. (현재: ${rawNum})`
-                      });
-                      fileNumErrorsCount++;
-                    }
-
-                    // 새 목차인데 연속 페이지 표기가 붙어있으면 1부터 시작해야 함
-                    if (altMatch) {
-                      const curPage = parseInt(altMatch[1], 10);
-                      if (curPage !== 1) {
-                        allNumberings.push({
-                          fileName: file.name,
-                          slideNum: slide.slideNum,
-                          area: '3레벨 (좌측하단 소분류)',
-                          text: cleanL3,
-                          error: `연속 페이지 시작 번호 오류`,
-                          guide: `새로운 연속 목차가 시작될 때는 1페이지부터 시작해야 합니다. (현재: ${curPage}/${altMatch[2]})`
-                        });
-                        fileNumErrorsCount++;
-                      }
-                    }
-                  } else if (lastL3NumStr !== null) {
-                    // 동일 2레벨 내에서의 검증
-                    if (rawNum === lastL3NumStr) {
-                      // 동일 3레벨 번호: 4레벨 세부 주제(>)가 변경되거나 동일 세부 주제가 연속되는 경우
-                      const isSameDetailTopic = (lastAltInfo && lastAltInfo.l3MainTitle === l3MainTitle && lastAltInfo.l4SubTopic === l4SubTopic);
-
-                      if (isSameDetailTopic) {
-                        // 동일 세부 주제 연속 -> (순번/총페이지수) 점검
-                        if (!altMatch) {
-                          allNumberings.push({
-                            fileName: file.name,
-                            slideNum: slide.slideNum,
-                            area: '3레벨 (좌측하단 소분류)',
-                            text: cleanL3,
-                            error: `연속 슬라이드 페이지 표기 누락 (${rawNum})`,
-                            guide: `이전 슬라이드와 동일한 소제목("${pureTitle}")이 연속되고 있으나, 제목 끝에 "(순번/총페이지수)" (예: (1/2), (2/2)) 표기가 누락되었습니다.`
-                          });
-                          fileNumErrorsCount++;
-                        } else if (lastAltInfo) {
-                          const curPage = parseInt(altMatch[1], 10);
-                          const totPage = parseInt(altMatch[2], 10);
-                          if (totPage !== lastAltInfo.totPage) {
-                            allNumberings.push({
-                              fileName: file.name,
-                              slideNum: slide.slideNum,
-                              area: '3레벨 (좌측하단 소분류)',
-                              text: cleanL3,
-                              error: `연속 페이지 총 페이지수 불일치`,
-                              guide: `연속된 목차의 총 페이지수(분모)가 이전 슬라이드(${lastAltInfo.totPage}장)와 현재 슬라이드(${totPage}장)가 일치하지 않습니다.`
-                            });
-                            fileNumErrorsCount++;
-                          }
-                          if (curPage !== lastAltInfo.curPage + 1) {
-                            allNumberings.push({
-                              fileName: file.name,
-                              slideNum: slide.slideNum,
-                              area: '3레벨 (좌측하단 소분류)',
-                              text: cleanL3,
-                              error: `연속 페이지 순번 단절`,
-                              guide: `연속 페이지 번호(분자)가 순차적으로 증가하지 않았습니다. (이전: ${lastAltInfo.curPage} ➜ 현재: ${curPage})`
-                            });
-                            fileNumErrorsCount++;
-                          }
-                        }
-                      } else if (altMatch) {
-                        // 동일 3레벨 내에서 4레벨 세부 주제가 바뀌었는데 연속 페이지 표기가 있는 경우 -> 1부터 시작해야 함
-                        const curPage = parseInt(altMatch[1], 10);
-                        if (curPage !== 1) {
-                          allNumberings.push({
-                            fileName: file.name,
-                            slideNum: slide.slideNum,
-                            area: '3레벨 (좌측하단 소분류)',
-                            text: cleanL3,
-                            error: `연속 페이지 시작 번호 오류`,
-                            guide: `새로운 세부 목차가 시작될 때는 1페이지부터 시작해야 합니다. (현재: ${curPage}/${altMatch[2]})`
-                          });
-                          fileNumErrorsCount++;
-                        }
-                      }
-                    } else {
-                      // 💡 동일 목차명(> 앞부분)인데 번호가 바뀐 경우: 세부 목차(> 뒷부분)만 바뀐 것이므로 번호는 유지해야 함
-                      const normTitle = (t) => String(t || '').replace(/^\s*[0-9]+(\.[0-9]+)*\.?\s*/, '').replace(/\s+/g, '');
-                      const prevMainTitle = lastAltInfo ? normTitle(lastAltInfo.l3MainTitle) : '';
-                      const isSameMainTitle = !!prevMainTitle && prevMainTitle === normTitle(l3MainTitle);
-                      if (isSameMainTitle) {
-                        allNumberings.push({
-                          fileName: file.name,
-                          slideNum: slide.slideNum,
-                          area: '3레벨 (좌측하단 소분류)',
-                          text: cleanL3,
-                          error: `동일 목차명 번호 변경 (${lastL3NumStr} ➜ ${rawNum})`,
-                          guide: `목차명("${l3MainTitle.replace(/^\s*[0-9]+(\.[0-9]+)*\.?\s*/, '')}")이 이전 슬라이드와 같고 세부 목차만 바뀌었으므로 번호는 "${lastL3NumStr}"로 유지해야 합니다. (현재: ${rawNum})`
-                        });
-                        fileNumErrorsCount++;
-                      }
-                      // 3레벨 번호가 순차적으로 1씩 증가해야 하는 경우 (예: 5.2.4 ➜ 5.2.5)
-                      else if (lastL3SubVal !== null && l3SubVal !== lastL3SubVal + 1) {
-                        allNumberings.push({
-                          fileName: file.name,
-                          slideNum: slide.slideNum,
-                          area: '3레벨 (좌측하단 소분류)',
-                          text: cleanL3,
-                          error: `3레벨 소분류 순차성 단절 (${rawNum})`,
-                          guide: `소분류 번호가 순차적으로 1씩 증가하지 않고 단절되었습니다. (이전: ${lastL3NumStr} ➜ 현재: ${rawNum})`
-                        });
-                        fileNumErrorsCount++;
-                      }
-                      if (altMatch) {
-                        const curPage = parseInt(altMatch[1], 10);
-                        if (curPage !== 1) {
-                          allNumberings.push({
-                            fileName: file.name,
-                            slideNum: slide.slideNum,
-                            area: '3레벨 (좌측하단 소분류)',
-                            text: cleanL3,
-                            error: `연속 페이지 시작 번호 오류`,
-                            guide: `새로운 연속 목차가 시작될 때는 1페이지부터 시작해야 합니다. (현재: ${curPage}/${altMatch[2]})`
-                          });
-                          fileNumErrorsCount++;
-                        }
-                      }
-                    }
-                  } else {
-                    // 최초 3레벨 진입 시 .1 권장 (단 선행 2레벨 단독 슬라이드가 있었던 경우 .2 허용)
-                    const hasPriorL2Standalone = (lastL2NumStr === l2Prefix);
-                    const isValidStartVal = (l3SubVal === 1) || (l3SubVal === 2 && hasPriorL2Standalone);
-
-                    if (!isValidStartVal) {
-                      allNumberings.push({
-                        fileName: file.name,
-                        slideNum: slide.slideNum,
-                        area: '3레벨 (좌측하단 소분류)',
-                        text: cleanL3,
-                        error: `3레벨 소분류 시작 번호 오류 (${rawNum})`,
-                        guide: `새로운 중분류 하위의 첫 소분류는 ${l2Prefix}.1부터 순차 시작해야 합니다. (현재: ${rawNum})`
-                      });
-                      fileNumErrorsCount++;
-                    }
-                  }
-
-                  lastL3NumStr = rawNum;
-                  lastL3L2Prefix = l2Prefix;
-                  lastL3SubVal = l3SubVal;
-                  if (altMatch) {
-                    lastAltInfo = { pureTitle, l3MainTitle, l4SubTopic, curPage: parseInt(altMatch[1], 10), totPage: parseInt(altMatch[2], 10) };
-                  } else {
-                    lastAltInfo = { pureTitle, l3MainTitle, l4SubTopic, curPage: 1, totPage: 1 };
-                  }
-                }
-              }
-            }
-
-            // 우측 페이지 번호 시퀀스 검증
-            if (rightTitle) {
-              const pMatch = rightTitle.match(/(?:Page|P\.|-)?\s*(\d+)\s*(?:-)?$/i);
-              if (pMatch) {
-                // 페이지 번호 검증 유지
-              }
-            }
-          }
+          const tocSlides = slideList.map(sl => ({ slideNum: sl.slideNum, ...classifyHeaderBoxes(sl.headerCands || []) }));
+          analyzeTocNumbering(tocSlides).forEach(r => {
+            r.issues.forEach(issue => {
+              allNumberings.push({
+                fileName: file.name,
+                slideNum: r.slideNum,
+                area: issue.area,
+                text: issue.text,
+                error: issue.error,
+                guide: issue.guide
+              });
+              fileNumErrorsCount++;
+            });
+          });
         }
         }
         }
