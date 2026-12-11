@@ -23,6 +23,7 @@ import {
   History,
   X
 } from 'lucide-react';
+import { localDateStr } from '../utils/localTime';
 
 // 오탈자 내장 사전 정의
 const TYPO_DICTIONARY = {
@@ -2580,7 +2581,7 @@ export default function PptValidator({ apiKey }) {
     });
 
     // 엑셀 파일 다운로드 실행
-    const dateStr = new Date().toISOString().split('T')[0].replace(/-/g, '');
+    const dateStr = localDateStr().replace(/-/g, '');
     XLSX.writeFile(workbook, `PPT_산출물_검증결과_${dateStr}.xlsx`);
   };
 

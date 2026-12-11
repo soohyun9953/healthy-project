@@ -16,6 +16,7 @@ import {
 import { loadDesignTokens } from './designTokens.js';
 import { searchRagHybrid, formatTopChunksForPrompt } from './clientRagIndexer.js';
 import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
+import { localDateStr } from './localTime';
 
 export const BATCH_ITEM_STATUS = {
     PENDING: 'PENDING',         // 대기중
@@ -564,6 +565,6 @@ export async function generateBatchReportZip(batchItems, tokens) {
     }
 
     const zipBlob = await zip.generateAsync({ type: 'blob' });
-    const downloadName = `산출물_일괄검수_패키지_${new Date().toISOString().slice(0, 10)}.zip`;
+    const downloadName = `산출물_일괄검수_패키지_${localDateStr()}.zip`;
     saveAs(zipBlob, downloadName);
 }

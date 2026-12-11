@@ -56,6 +56,7 @@ import {
     flattenDetailedRequirements
 } from '../utils/ssotValidator';
 import { extractStructuredFileContent } from '../utils/fileExtractor';
+import { localDateStr } from '../utils/localTime';
 
 const RTM_MATCHING_CONFIG_KEY = 'healthy_rtm_matching_config_v1';
 const RTM_MANUAL_ENTRIES_KEY = 'healthy_rtm_manual_entries_v1';
@@ -285,7 +286,7 @@ export default function SSOTValidatorView({ apiKey }) {
         ];
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, '표준용어사전');
-        XLSX.writeFile(workbook, `프로젝트_표준용어사전_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        XLSX.writeFile(workbook, `프로젝트_표준용어사전_${localDateStr()}.xlsx`);
     };
 
     const handleImportGlossaryExcel = (e) => {
@@ -468,7 +469,7 @@ export default function SSOTValidatorView({ apiKey }) {
         const worksheet = XLSX.utils.json_to_sheet(rows);
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, '요구사항마스터');
-        XLSX.writeFile(workbook, `요구사항_마스터(세부과업포함)_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        XLSX.writeFile(workbook, `요구사항_마스터(세부과업포함)_${localDateStr()}.xlsx`);
     };
 
     // 요구사항 엑셀 가져오기 (세부 과업 및 하위 항목 연동)
@@ -998,7 +999,7 @@ export default function SSOTValidatorView({ apiKey }) {
             XLSX.utils.book_append_sheet(wb, gloWs, '표준용어사전');
 
             const safeName = (meta.projectName || '사업RFP').replace(/[/\\?%*:|"<>]/g, '_').slice(0, 30);
-            XLSX.writeFile(wb, `RFP_분석결과_${safeName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+            XLSX.writeFile(wb, `RFP_분석결과_${safeName}_${localDateStr()}.xlsx`);
         } catch (err) {
             console.error('RFP 분석 결과 엑셀 다운로드 오류:', err);
             alert(`엑셀 파일 생성 중 오류가 발생했습니다: ${err.message}`);

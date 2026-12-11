@@ -4,6 +4,7 @@ import {
     FileSpreadsheet, Filter, Tag, Sparkles, Key, Globe, Loader2, AlertTriangle, ShieldCheck, Clock
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { localDateStr } from '../utils/localTime';
 
 const DEFAULT_API_KEY = 'NriqcUyo40FehR3q4XmJFYDZPjmnvKFqM7%2BPTnuCRu145Z9cv5JAB5%2FuNigMSbG0t1gvkhYTF6YavITRsNQzYw%3D%3D';
 
@@ -396,7 +397,7 @@ export default function G2bSearch() {
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, '조달청_사전규격_실시간목록');
 
-        const today_str = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const today_str = localDateStr().replace(/-/g, '');
         XLSX.writeFile(workbook, `조달청_나라장터_사전규격_실시간조회_${today_str}.xlsx`);
     };
 

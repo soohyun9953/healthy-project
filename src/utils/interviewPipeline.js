@@ -7,6 +7,7 @@ import { extractStructuredFileContent, getFileExtension } from './fileExtractor.
 import { loadDesignTokens } from './designTokens.js';
 import { loadSSOTData, saveSSOTData } from './ssotValidator.js';
 import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
+import { localDateStr } from './localTime';
 
 // ── 1. 파일명 메타데이터 자동 추출기 ────────────────────────────────
 export function parseInterviewFileMeta(filename) {
@@ -19,7 +20,7 @@ export function parseInterviewFileMeta(filename) {
         const d = dateMatch[1].replace(/[.\-_]/g, '');
         date = `${d.slice(0, 4)}.${d.slice(4, 6)}.${d.slice(6, 8)}`;
     } else {
-        date = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+        date = localDateStr().replace(/-/g, '.');
     }
 
     // 대상기관 / 부서 감지
@@ -520,7 +521,7 @@ export async function generateInterviewCascadeZip(cascadeData, tokens) {
     zip.file('03_요구사항정의서_초안.docx', docxBlob);
 
     const zipBlob = await zip.generateAsync({ type: 'blob' });
-    const downloadName = `인터뷰_연쇄추출_산출물_패키지_${new Date().toISOString().slice(0, 10)}.zip`;
+    const downloadName = `인터뷰_연쇄추출_산출물_패키지_${localDateStr()}.zip`;
     saveAs(zipBlob, downloadName);
 }
 

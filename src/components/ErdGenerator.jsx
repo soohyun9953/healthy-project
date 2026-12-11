@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import mermaid from 'mermaid';
 import { analyzeERDWithLLM } from '../erdAnalyzer';
 import { processFile, ALL_ACCEPT } from '../utils/fileExtractor';
+import { localDateStr } from '../utils/localTime';
 
 // ── JSON 원문 뷰어 모달 ────────────────────────────────────────
 const JsonViewerModal = ({ data, onClose }) => {
@@ -61,7 +62,7 @@ const JsonViewerModal = ({ data, onClose }) => {
               const url = URL.createObjectURL(blob);
               const a = document.createElement('a');
               a.href = url;
-              a.download = `ERD_Design_${new Date().toISOString().split('T')[0]}.json`;
+              a.download = `ERD_Design_${localDateStr()}.json`;
               a.click();
             }} className="interactive" style={{
               padding: '8px 16px', borderRadius: '8px',
@@ -375,7 +376,7 @@ const ResultSection = ({ result, onOpenJsonViewer }) => {
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(relationData), "관계및정규화");
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(dbmlData), "DBML코드");
     
-    XLSX.writeFile(workbook, `ERD_상세설계서_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(workbook, `ERD_상세설계서_${localDateStr()}.xlsx`);
   };
 
   return (
@@ -431,7 +432,7 @@ const ResultSection = ({ result, onOpenJsonViewer }) => {
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `ERD_Design_${new Date().toISOString().split('T')[0]}.json`;
+            a.download = `ERD_Design_${localDateStr()}.json`;
             a.click();
           }} className="interactive" style={{
             padding: '6px 12px', borderRadius: '8px', border: '1px solid var(--panel-border)',

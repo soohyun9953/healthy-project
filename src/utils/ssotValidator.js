@@ -12,6 +12,7 @@ import {
 } from './rtmEvidenceEngine.js';
 import DEFAULT_RTM_MATCHING_CONFIG from '../config/rtmMatchingConfig.json';
 import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
+import { localDateStr } from './localTime';
 
 export { DEFAULT_RTM_MATCHING_CONFIG };
 
@@ -1720,7 +1721,7 @@ export async function exportSSOTReportToExcel({
     // 엑셀 파일 생성 및 다운로드
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const downloadName = `통합_정합성_검수_리포트_${(fileName || '산출물').replace(/\.[^/.]+$/, '')}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const downloadName = `통합_정합성_검수_리포트_${(fileName || '산출물').replace(/\.[^/.]+$/, '')}_${localDateStr()}.xlsx`;
     saveAs(blob, downloadName);
 }
 
@@ -2498,7 +2499,7 @@ export async function exportBatchSSOTReportToExcel({
 
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const downloadName = `다중_산출물_통합_정합성_검수_리포트_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const downloadName = `다중_산출물_통합_정합성_검수_리포트_${localDateStr()}.xlsx`;
     saveAs(blob, downloadName);
 }
 
@@ -3898,7 +3899,7 @@ export async function exportOfficialRtmToExcel({
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const filePrefix = '요구사항추적표';
-    const downloadName = `${filePrefix}_${(ssotData.metadata?.projectName || '공공ISP').replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const downloadName = `${filePrefix}_${(ssotData.metadata?.projectName || '공공ISP').replace(/\s+/g, '_')}_${localDateStr()}.xlsx`;
     saveAs(blob, downloadName);
 }
 

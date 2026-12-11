@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { loadDesignTokens } from './designTokens.js';
+import { localDateStr } from './localTime';
 
 const STORAGE_KEY = 'healthy_project_pptx_master_spec';
 export const EMU_PER_INCH = 914400;
@@ -833,5 +834,5 @@ export async function exportMasterComplianceReportToExcel(inspectionResult, mast
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const cleanName = inspectionResult.filename.replace(/\.[^/.]+$/, '');
-    saveAs(blob, `마스터_서식검수리포트_${cleanName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    saveAs(blob, `마스터_서식검수리포트_${cleanName}_${localDateStr()}.xlsx`);
 }
