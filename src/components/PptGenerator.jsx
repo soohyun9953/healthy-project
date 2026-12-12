@@ -10,6 +10,7 @@ import PptExcelMappingTab from './PptExcelMappingTab.jsx';
 import PptBatchEditTab from './PptBatchEditTab.jsx';
 import PptTocGeneratorTab from './PptTocGeneratorTab.jsx';
 import PptDiagramTab from './PptDiagramTab.jsx';
+import PptCompressTab from './PptCompressTab.jsx';
 
 export default function PptGenerator({ apiKey }) {
     const [activeTab, setActiveTab] = useState('batch_edit'); // 'batch_edit' as default
@@ -137,6 +138,20 @@ export default function PptGenerator({ apiKey }) {
                         PPT 다이어그램 생성
                     </button>
                     <button 
+                        id="tab-ppt-compress"
+                        onClick={() => { setActiveTab('ppt_compress'); setErrorMsg(null); setSuccessMsg(null); }}
+                        className="interactive"
+                        style={{
+                            padding: '10px 20px', borderRadius: '8px', cursor: 'pointer',
+                            background: activeTab === 'ppt_compress' ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
+                            border: '1px solid ' + (activeTab === 'ppt_compress' ? '#10b981' : 'transparent'),
+                            color: activeTab === 'ppt_compress' ? '#34d399' : 'var(--text-secondary)',
+                            fontWeight: 600, fontSize: '14px', transition: 'all 0.2s'
+                        }}
+                    >
+                        PPT 용량 줄이기
+                    </button>
+                    <button 
                         id="tab-hwp-to-hwpx"
                         onClick={() => { setActiveTab('hwp_to_hwpx'); setErrorMsg(null); setSuccessMsg(null); }}
                         className="interactive"
@@ -221,6 +236,8 @@ export default function PptGenerator({ apiKey }) {
                     <PptTocGeneratorTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'ppt_diagram' ? (
                     <PptDiagramTab apiKey={apiKey} setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
+                ) : activeTab === 'ppt_compress' ? (
+                    <PptCompressTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'ppt_split' ? (
                     <div className="animate-fade-in">
                         <PptSplitter />
