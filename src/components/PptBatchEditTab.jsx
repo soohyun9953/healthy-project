@@ -2293,7 +2293,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                         옵션 R: 그림 용량 줄이기 (슬라이드에 보이는 크기에 맞춰 그림 축소·재압축)
                     </label>
                     <div style={{ paddingLeft: '28px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
-                        💡 다른 옵션으로 편집한 뒤 마지막에 <strong>그림만 보이는 크기에 맞춰 줄여</strong> 파일 용량을 낮춥니다. 글자·표·도형은 그대로이며, 줄여도 이득이 없는 그림은 손대지 않습니다. (PPT 용량 줄이기 탭과 같은 방식)
+                        💡 다른 옵션으로 편집한 뒤 마지막에 <strong>그림만 보이는 크기에 맞춰 줄여</strong> 파일 용량을 낮춥니다. 글자·표·도형은 그대로이며, 줄여도 이득이 없는 그림은 손대지 않습니다.
                     </div>
                     <div style={{
                         marginLeft: '28px', display: 'flex', flexWrap: 'wrap', gap: '8px',
