@@ -563,7 +563,9 @@ export async function createSubPptx(originalBuffer, startSlide, endSlide) {
     // 7. 새로운 독립 PPTX 파일 Blob 생성
     const outputBlob = await newZip.generateAsync({
         type: 'blob',
-        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 }
     });
 
     return outputBlob;
