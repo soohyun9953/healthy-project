@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Presentation, Upload, X, Settings, CheckCircle2, Loader2, Sparkles, Info, FilePlus2, ArrowUpDown, ChevronLeft, ChevronRight, Trash2, ToggleLeft, ToggleRight, AlertTriangle, Download } from 'lucide-react';
 import { processPptBatch, mergeMultiplePptx, buildNextVersionFileName } from '../utils/pptExporter';
+import { COMPRESS_PRESETS, compressPptxImages, formatBytes } from '../utils/pptImageCompressor';
 import JSZip from 'jszip';
 
 // 자연어(숫자 포함) 파일명 정렬 헬퍼 함수 (예: IV.4.1 -> IV.4.2 -> IV.4.10)
@@ -74,6 +75,8 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
     const [topHeaderMiddleAlign, setTopHeaderMiddleAlign] = useState(true); // 옵션 N 하위 옵션: 상단 목차 세로 중간 맞춤
     const [mergeToOneFile, setMergeToOneFile] = useState(false); // 옵션 P: 다중 PPT를 하나의 PPT 파일로 병합 (최하단)
     const [applyDocMetadata, setApplyDocMetadata] = useState(false); // 옵션 Q: PPT 파일 정보(제목 · 만든이) 일괄 변경
+    const [applyImageCompress, setApplyImageCompress] = useState(false); // 옵션 R: 그림 용량 줄이기 (보이는 크기에 맞춰 축소·재압축)
+    const [imageCompressPreset, setImageCompressPreset] = useState('screen');
     const [docMetaTitle, setDocMetaTitle] = useState(() => {
         try { return localStorage.getItem('ppt_doc_meta_title') || ''; } catch { return ''; }
     });
@@ -131,8 +134,42 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
         applyFormatReset ||
         applyBulletSpacing ||
         mergeToOneFile ||
+        applyImageCompress ||
         (applyDocMetadata && (docMetaTitle.trim() || docMetaCreator.trim()))
     );
+    // 그림 용량 줄이기(옵션 R)만 선택한 경우에는 편집 단계(processPptBatch)를 건너뜀
+    const onlyImageCompress = applyImageCompress && !mergeToOneFile && !(
+        replaceRules.trim() || fontRules.trim() || fontSize.trim() || roundFontSizes || optimizeTableFont ||
+        applyDesignChecked || applyTableDesignChecked || applySpecialCharClean || add_title_page_numbers ||
+        add_space_before_parenthesis || textColorRules.trim() || preventWordWrap || clearAltText || fixLangErrFlags ||
+        clearSpeakerNotes || applySequentialSlideNum || applyFormatReset || applyBulletSpacing ||
+        (applyDocMetadata && (docMetaTitle.trim() || docMetaCreator.trim()))
+    );
+
+    // 편집(선택 옵션) → 그림 용량 줄이기(옵션 R) 순서로 한 파일 처리
+    const editAndCompress = async (file, options, onStep) => {
+        let blob = null;
+        if (!onlyImageCompress) blob = await processPptBatch(file, options);
+        if (!applyImageCompress) return blob;
+        const preset = COMPRESS_PRESETS.find(p => p.id === imageCompressPreset) || COMPRESS_PRESETS[1];
+        const source = blob ? new File([blob], file.name) : file;
+        const r = await compressPptxImages(source, {
+            dpi: preset.dpi, quality: preset.quality,
+            onProgress: (d, t) => onStep?.(`그림 용량 줄이는 중 ${Math.min(d + 1, t)}/${t}`)
+        });
+        const out = r.blob;
+        // 편집 단계의 보고용 정보(교정 건수·슬라이드 수 등)를 그대로 이어 붙임
+        if (blob) Object.keys(blob).forEach(k => { out[k] = blob[k]; });
+        const changed = r.images.filter(x => x.afterBytes < x.beforeBytes).length;
+        out.imageCompressReport = { before: file.size, after: out.size, changed, total: r.images.length };
+        return out;
+    };
+    const imageCompressNote = (b) => {
+        const c = b && b.imageCompressReport;
+        if (!c) return '';
+        const pct = Math.max(0, Math.round((1 - c.after / c.before) * 100));
+        return ` · 그림 용량 줄이기: ${formatBytes(c.before)} → ${formatBytes(c.after)} (${pct}% 감소, 그림 ${c.total}개 중 ${c.changed}개)`;
+    };
 
     // 전체 옵션 일괄 선택/해제 핸들러
     const handleToggleAllOptions = () => {
@@ -633,7 +670,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                 try {
                     setProcessingStep(`"${file.name}" 읽고 편집 처리 중...`);
                     const options = createBatchOptions(applySequentialSlideNum ? (parseInt(initialFirstSlideNum, 10) || 1) : null);
-                    const modifiedBlob = await processPptBatch(file, options);
+                    const modifiedBlob = await editAndCompress(file, options, (m) => setProcessingStep(`"${file.name}" ${m}`));
                     const fileName = buildNextVersionFileName(file.name);
 
                     setProcessingStep(`"${fileName}" 저장 위치 선택 및 쓰기 중...`);
@@ -642,7 +679,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     finalOutputName = fileName;
                     finalSaveResult = saveRes;
 
-                    let detailMsg = buildBatchReportDetail(modifiedBlob, buildDetailOptions());
+                    let detailMsg = (onlyImageCompress ? '그림 용량 줄이기 적용' : buildBatchReportDetail(modifiedBlob, buildDetailOptions())) + imageCompressNote(modifiedBlob);
                     if (modifiedBlob.parseErrorFiles && modifiedBlob.parseErrorFiles.length > 0) {
                         detailMsg += ` (⚠️ 일부 슬라이드 XML 파싱 경고: ${modifiedBlob.parseErrorFiles.join(', ')})`;
                     }
@@ -674,7 +711,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     try {
                         setProcessingStep(`[${idx + 1}/${batchPptFiles.length}] "${file.name}" 편집 중...`);
                         const options = createBatchOptions(applySequentialSlideNum ? runningStartSlideNum : null);
-                        const modifiedBlob = await processPptBatch(file, options);
+                        const modifiedBlob = await editAndCompress(file, options, (m) => setProcessingStep(`[${idx + 1}/${batchPptFiles.length}] "${file.name}" ${m}`));
                         modifiedBlobs.push(modifiedBlob);
 
                         if (applySequentialSlideNum) {
@@ -686,7 +723,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                             zip.file(buildNextVersionFileName(file.name), modifiedBlob);
                         }
 
-                        let detailMsg = buildBatchReportDetail(modifiedBlob, buildDetailOptions());
+                        let detailMsg = (onlyImageCompress ? '그림 용량 줄이기 적용' : buildBatchReportDetail(modifiedBlob, buildDetailOptions())) + imageCompressNote(modifiedBlob);
                         if (modifiedBlob.parseErrorFiles && modifiedBlob.parseErrorFiles.length > 0) {
                             detailMsg += ` (⚠️ XML 파싱 경고: ${modifiedBlob.parseErrorFiles.join(', ')})`;
                         }
@@ -2240,6 +2277,39 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                                 }}
                             />
                         </div>
+                    </div>
+                </div>
+
+                {/* 옵션 R: 그림 용량 줄이기 */}
+                <div style={{ background: 'var(--bg-secondary)', padding: '16px', borderRadius: '8px', border: '1px solid var(--panel-border)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>
+                        <input
+                            id="checkbox-option-r"
+                            type="checkbox"
+                            checked={applyImageCompress}
+                            onChange={(e) => setApplyImageCompress(e.target.checked)}
+                            style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#a855f7' }}
+                        />
+                        옵션 R: 그림 용량 줄이기 (슬라이드에 보이는 크기에 맞춰 그림 축소·재압축)
+                    </label>
+                    <div style={{ paddingLeft: '28px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
+                        💡 다른 옵션으로 편집한 뒤 마지막에 <strong>그림만 보이는 크기에 맞춰 줄여</strong> 파일 용량을 낮춥니다. 글자·표·도형은 그대로이며, 줄여도 이득이 없는 그림은 손대지 않습니다. (PPT 용량 줄이기 탭과 같은 방식)
+                    </div>
+                    <div style={{
+                        marginLeft: '28px', display: 'flex', flexWrap: 'wrap', gap: '8px',
+                        opacity: applyImageCompress ? 1 : 0.45, pointerEvents: applyImageCompress ? 'auto' : 'none', transition: 'all 0.2s ease'
+                    }}>
+                        {COMPRESS_PRESETS.map(p => (
+                            <label key={p.id} title={p.desc} style={{
+                                display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', padding: '6px 10px', borderRadius: '6px',
+                                border: '1px solid ' + (imageCompressPreset === p.id ? '#a855f7' : 'var(--panel-border)'),
+                                background: imageCompressPreset === p.id ? 'rgba(168, 85, 247, 0.1)' : 'transparent', color: 'var(--text-primary)'
+                            }}>
+                                <input type="radio" name="batch-image-compress" id={`radio-compress-${p.id}`} checked={imageCompressPreset === p.id} disabled={!applyImageCompress}
+                                    onChange={() => setImageCompressPreset(p.id)} style={{ accentColor: '#a855f7' }} />
+                                {p.label}
+                            </label>
+                        ))}
                     </div>
                 </div>
 
