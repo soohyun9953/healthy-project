@@ -321,7 +321,9 @@ export async function generatePptFromTemplate(pptTemplateFile, dataRows, generat
 
             const blob = doc.getZip().generate({
                 type: 'blob',
-                mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+                mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                compression: 'DEFLATE',
+                compressionOptions: { level: 6 }
             });
 
             // 파일명: PPT 양식 파일명 그대로 사용 (확장자 제거 후 재사용)
@@ -534,7 +536,9 @@ export async function applyTextDesignToPpt(pptFile, targetText) {
 
     const blob = zip.generate({
         type: 'blob',
-        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 }
     });
 
     await saveFileWithLocationPicker(blob, buildNextVersionFileName(pptFile.name));
@@ -648,7 +652,9 @@ export async function replaceWordsInPpt(pptFile, replaceRulesStr) {
 
     const blob = zip.generate({
         type: 'blob',
-        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 }
     });
 
     await saveFileWithLocationPicker(blob, buildNextVersionFileName(pptFile.name));
@@ -746,7 +752,9 @@ export async function injectSlidesIntoMaster(masterFile, aiGenBlob) {
 
     const mergedBlob = zipMaster.generate({
         type: 'blob',
-        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 }
     });
 
     return mergedBlob;
@@ -3253,7 +3261,9 @@ export async function processPptBatch(pptFile, options) {
     try {
         blob = zip.generate({
             type: 'blob',
-            mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+            mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            compression: 'DEFLATE',
+            compressionOptions: { level: 6 }
         });
     } catch (genErr) {
         console.error('PPTX ZIP 생성 오류:', genErr);
@@ -3413,7 +3423,9 @@ export async function addSmartAnimationsToPpt(pptFile, options = {}) {
 
     const modifiedBlob = await zip.generateAsync({
         type: 'blob',
-        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 }
     });
 
     return modifiedBlob;
@@ -3954,7 +3966,9 @@ export async function mergeMultiplePptx(pptFilesArray) {
     // 4. 통합 PPTX 생성
     const mergedBlob = await baseZip.generateAsync({
         type: 'blob',
-        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 }
     });
 
     return mergedBlob;

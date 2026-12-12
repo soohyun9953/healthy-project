@@ -731,7 +731,7 @@ export async function autoFixPptxFormatting(targetFile, masterSpec = DEFAULT_MAS
         }
     }
 
-    const fixedBlob = await zip.generateAsync({ type: 'blob' });
+    const fixedBlob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', compression: 'DEFLATE', compressionOptions: { level: 6 } });
     const cleanOrigName = targetFile.name.replace(/\.[^/.]+$/, '');
     const outName = `표준교정완료_${cleanOrigName}.pptx`;
     saveAs(fixedBlob, outName);
