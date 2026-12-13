@@ -704,6 +704,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
             } else {
                 const zip = new JSZip();
                 const modifiedBlobs = [];
+                const modifiedNames = [];
                 let runningStartSlideNum = Math.max(0, parseInt(initialFirstSlideNum, 10) || 1);
 
                 for (let idx = 0; idx < batchPptFiles.length; idx++) {
@@ -713,6 +714,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                         const options = createBatchOptions(applySequentialSlideNum ? runningStartSlideNum : null);
                         const modifiedBlob = await editAndCompress(file, options, (m) => setProcessingStep(`[${idx + 1}/${batchPptFiles.length}] "${file.name}" ${m}`));
                         modifiedBlobs.push(modifiedBlob);
+                        modifiedNames.push(file.name);
 
                         if (applySequentialSlideNum) {
                             const thisCount = modifiedBlob.totalSlideCount || 0;
@@ -738,7 +740,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                 if (successCount > 0) {
                     if (mergeToOneFile) {
                         setProcessingStep(`${successCount}개 PPT 파일 병합 중...`);
-                        const mergedBlob = await mergeMultiplePptx(modifiedBlobs);
+                        const mergedBlob = await mergeMultiplePptx(modifiedBlobs, modifiedNames);
                         const mergedFileName = '통합_PPT_산출물_v0.1.pptx';
                         setProcessingStep('통합 PPT 저장 중...');
                         const saveRes = await saveBlobWithPickerOrFallback(mergedBlob, mergedFileName, false);
