@@ -1173,6 +1173,16 @@ const rPrXml = (leaf) => {
 };
 const xmlEsc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 // rPr 문자열의 글자 크기·색 바꾸기
+// 글자색이 바탕에서 잘 보이는지 (WCAG 대비비) → 안 보이면 다음 후보 색
+const lumOf = (hex) => {
+    const v = parseInt(String(hex || 'FFFFFF').slice(0, 6), 16);
+    const ch = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map(c => { const x = c / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+};
+const contrastOf = (a, b) => { const la = lumOf(a), lb = lumOf(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+const readableColor = (bg, ...cands) => cands.filter(Boolean).find(c => contrastOf(c, bg || 'FFFFFF') >= 3) || '0072BA';
+const rPrColorOf = (xml) => ((xml || '').match(/<a:solidFill>\s*<a:srgbClr\s+val="([0-9A-Fa-f]{6})"/) || [])[1] || null;
+
 const tuneRPr = (xml, { scale = 1, color = null } = {}) => {
     let out = xml.replace(/\ssz="(\d+)"/, (m, v) => ` sz="${Math.max(600, Math.round((parseInt(v, 10) * scale) / 50) * 50)}"`);
     if (color) {
@@ -1337,6 +1347,7 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
         let headFill, bodyFill, bodyLine, sep, numColor, rp, X0, X1, y0, gap, numW, headH, bodyH, rawBodyH, pitch, wordText;
         if (det.fromCardTable) {
             ({ headFill, bodyFill, bodyLine, sep, numColor, rp, X0, X1, y0, gap, headH, pitch, wordText } = det.spec);
+            numColor = readableColor(bodyFill || 'FFFFFF', numColor, headFill, '0072BA');
             rawBodyH = det.spec.bodyH;
             bodyH = rawBodyH * 0.97;
             const n = chs.length;
@@ -1357,12 +1368,18 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
             bodyLine = lineOf(tc.body.el) || { color: '7F8FA9', w: 9525, dash: 'solid' };
             const sepLeaf = tr.seps[0];
             sep = (sepLeaf && lineOf(sepLeaf.el)) || { color: 'D9D9D9', w: 6350, dash: 'sysDot' };
-            const oval = tr.leaves.find(l => !l.hasText && l.el.localName === 'sp' && solidOf(l.el));
-            numColor = (oval && solidOf(oval.el)) || '0072BA';
+            // 번호 원(정사각에 가까운 작은 도형)을 우선, 행 배경 막대 같은 넓은 도형은 제외
+            const shapeCands = tr.leaves.filter(l => !l.hasText && l.el.localName === 'sp' && solidOf(l.el));
+            const isRound = (l) => /ellipse|roundRect|flowChartConnector/.test(descendants(l.el, 'prstGeom')[0]?.getAttribute('prst') || '');
+            const squareish = (l) => l.box && l.box.h > 0 && l.box.w / l.box.h > 0.6 && l.box.w / l.box.h < 1.7 && l.box.w < 0.6 * IN;
+            const oval = shapeCands.find(l => isRound(l) && squareish(l)) || shapeCands.find(squareish) || null;
+            numColor = (oval && solidOf(oval.el)) || null;
             rp = {
                 roman: rPrXml(tc.roman), word: rPrXml(tc.word), title: rPrXml(tc.title), count: rPrXml(tc.count),
                 num: rPrXml(tr.num), rowTitle: rPrXml(tr.title), page: rPrXml(tr.page)
             };
+            // 표 칸에는 원을 못 그리므로 번호 글자색이 카드 바탕에서 보여야 함 (원 위 흰 글자 → 원 색, 옅은 색 → 진한 색)
+            numColor = readableColor(bodyFill || 'FFFFFF', numColor, rPrColorOf(rp.num), headFill, '0072BA');
             X0 = Math.min(...cards.map(c => c.x0));
             X1 = Math.max(...cards.map(c => c.x1));
             y0 = tc.y0;
