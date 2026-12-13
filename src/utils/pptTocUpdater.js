@@ -64,6 +64,31 @@ function setParaText(p, text) {
     }
 }
 
+// 표 행 복제(같은 서식): a16:rowId 중복 제거, 글자 비움
+function cloneRowBlank(tr) {
+    const fresh = tr.cloneNode(true);
+    descendants(fresh, 'rowId').forEach(r => {
+        const ext = r.parentNode;
+        const extLst = ext?.parentNode;
+        if (ext && ext.localName === 'ext' && extLst) {
+            extLst.removeChild(ext);
+            if (!elementChildren(extLst).length && extLst.parentNode) extLst.parentNode.removeChild(extLst);
+        }
+    });
+    cellsOf(fresh).forEach(tc => parasOf(tc).forEach(p => setParaText(p, '')));
+    return fresh;
+}
+// 바닥글 '목차-Ⅳ-1' → 다음 번호
+function nextFooter(f, k) {
+    if (!f) return null;
+    const m = f.match(/^(.*?)[-–](\d+)$/);
+    return m && /[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]/.test(m[1]) ? `${m[1]}-${parseInt(m[2], 10) + k}` : `${f}-${k + 1}`;
+}
+const footerOfDoc = (doc) => {
+    const sp = descendants(doc, 'sp').find(x => /^\s*목\s*차\s*[-–]/.test(leafText(x)));
+    return sp ? leafText(sp).trim() : null;
+};
+
 // 장 찾기: 로마숫자 → 산출물 장
 const chapterByRoman = (chapters, roman) => chapters.find(c => (c.roman || '') === roman) || null;
 const codeOf = (c, s, x) => [c?.roman, s?.num, x?.num].filter(v => v != null && v !== '').join('.');
@@ -110,6 +135,32 @@ function fillChapterTable(t, chapters, { showPage, log, warnings }) {
         if (h > prevH * 1.6 || h < prevH * 0.5) body.pop(); else break;
     }
     const withSub = t.groups.some(g => parasOf(g.tc).some(p => COUNT_RE.test(paraText(p)) && /항/.test(paraText(p))));
+    // 절이 칸보다 많으면 마지막 칸 행을 같은 서식으로 복제해 늘림 (아래 여백 행 높이를 먼저 줄여 표 크기 유지)
+    const need = Math.max(0, ...t.groups.map(g => chapterByRoman(chapters, g.roman)?.sections.length || 0));
+    if (body.length && need > body.length) {
+        const fillers = t.trs.slice(t.headerIdx + 1).filter(tr => !body.includes(tr));
+        const last = body[body.length - 1];
+        const rowH = parseInt(last.getAttribute('h') || '0', 10);
+        let anchor = last;
+        const added = need - body.length;
+        for (let k = 0; k < added; k++) {
+            const nr = cloneRowBlank(last);
+            anchor.parentNode.insertBefore(nr, anchor.nextSibling);
+            anchor = nr;
+            body.push(nr);
+        }
+        let extra = rowH * added;
+        fillers.forEach(f => {
+            const fh = parseInt(f.getAttribute('h') || '0', 10);
+            const cut = Math.min(extra, Math.max(0, fh - Math.round(rowH * 0.3)));
+            if (cut > 0) { f.setAttribute('h', String(fh - cut)); extra -= cut; }
+        });
+        if (extra > 0) {
+            const xf = readXfrm(t.frame.el);
+            if (xf) xf.extEl.setAttribute('cy', String(xf.cy + extra));
+        }
+        log('전체 목차 표', '행 추가', `${body.length - added}행`, `${body.length}행 (같은 서식으로 ${added}행 추가)`);
+    }
     t.groups.forEach(g => {
         const ch = chapterByRoman(chapters, g.roman);
         if (!ch) { warnings.push(`표의 ${g.roman}장 칸에 해당하는 장이 최종 산출물에 없어 그대로 두었습니다.`); return; }
@@ -172,6 +223,39 @@ function fillCards(det, chapters, { showPage, log, warnings }) {
             log(roman, '절·항 수', card.count.text, label);
             setLeafText(card.count.el, label);
         }
+        // 절이 칸보다 많으면 마지막 행(번호·제목·시작쪽·구분선)을 같은 간격으로 복제해 아래에 추가
+        if (card.rows.length && ch.sections.length > card.rows.length) {
+            const lastRow = card.rows[card.rows.length - 1];
+            const pitch = card.rows.length >= 2 ? lastRow.top - card.rows[card.rows.length - 2].top : Math.round((lastRow.title.box.h || 300000) * 1.6);
+            const units = rowUnits(lastRow);
+            const locate = (leaf) => {
+                if (!leaf) return null;
+                const ui = units.findIndex(u => u === leaf.el || isAncestor(u, leaf.el));
+                return ui < 0 ? null : { ui, path: units[ui] === leaf.el ? [] : pathFrom(units[ui], leaf.el) };
+            };
+            const locs = { num: locate(lastRow.num), title: locate(lastRow.title), page: locate(lastRow.page) };
+            const doc = lastRow.title.el.ownerDocument;
+            let idSeq = nextShapeId(doc);
+            const extraN = ch.sections.length - card.rows.length;
+            for (let j = 1; j <= extraN; j++) {
+                const clones = units.map(u => {
+                    const n = u.cloneNode(true);
+                    descendants(n, 'cNvPr').forEach(x => x.setAttribute('id', String(idSeq++)));
+                    if (n.localName === 'cNvPr') n.setAttribute('id', String(idSeq++));
+                    u.parentNode.appendChild(n);
+                    shiftUnit(n, 0, pitch * j);
+                    return n;
+                });
+                const leafOf = (loc) => (loc ? (loc.path.length ? followPath(clones[loc.ui], loc.path) : clones[loc.ui]) : null);
+                const mk = (loc, src) => (loc ? { el: leafOf(loc), text: '', box: src.box } : null);
+                card.rows.push({ num: mk(locs.num, lastRow.num), title: mk(locs.title, lastRow.title), page: lastRow.page ? mk(locs.page, lastRow.page) : null, leaves: [], top: lastRow.top + pitch * j, added: true });
+            }
+            // 카드 몸통이 모자라면 같은 만큼 늘림
+            const bodyBox = card.body && card.body.el.parentNode?.localName === 'spTree' ? readXfrm(card.body.el) : null;
+            const needBottom = lastRow.top + pitch * (extraN + 1);
+            if (bodyBox && bodyBox.y + bodyBox.cy < needBottom) bodyBox.extEl.setAttribute('cy', String(needBottom - bodyBox.y));
+            log(roman, '행 추가', `${card.rows.length - extraN}칸`, `${card.rows.length}칸 (같은 서식으로 ${extraN}칸 추가)`);
+        }
         card.rows.forEach((row, k) => {
             const sec = ch.sections[k];
             if (!sec) {
@@ -191,7 +275,7 @@ function fillCards(det, chapters, { showPage, log, warnings }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3) 장별 목차 (행 반복 도형): 장 번호 칸의 로마숫자로 장을 정함
 // ─────────────────────────────────────────────────────────────────────────────
-function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
+function fillListSlide(doc, det, chapters, { showPage, log, slideH = null }, start = 0) {
     const roman = (det.chapterRoman?.text || '').trim().replace(/[.．]$/, '');
     const ch = chapterByRoman(chapters, roman);
     if (!ch) return false;
@@ -203,6 +287,21 @@ function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
         items.push({ level: base, num: s.num, parentNum: det.topIsChapter ? ch.num : null, title: s.title, page: s.startLabel, code: codeOf(ch, s) });
         if (base + 1 < L) s.subsections.forEach(x => items.push({ level: base + 1, num: x.num, parentNum: s.num, title: x.title, page: x.startLabel, code: codeOf(ch, s, x) }));
     });
+    // 이어지는 슬라이드: 장 행은 '(계속)'으로 두고 남은 항목부터
+    const totalItems = items.length;
+    let contRow = 0;
+    if (start > 0) {
+        const all = items.slice();
+        const rest = all.slice(start);
+        items.length = 0;
+        if (det.topIsChapter) { items.push({ ...items0Chapter(ch), title: `${ch.title}${CONT_SUFFIX}` }); contRow++; }
+        // 항부터 이어지면 그 상위 절도 '(계속)'으로 먼저 보여 줌
+        if (rest[0] && rest[0].level > base) {
+            const parent = all.slice(0, start).reverse().find(x => x.level === base && x.num === rest[0].parentNum);
+            if (parent) { items.push({ ...parent, title: `${parent.title}${CONT_SUFFIX}` }); contRow++; }
+        }
+        rest.forEach(x => items.push(x));
+    }
 
     // 단계별 견본(삭제·교체 전에 복사)
     const tpl = {};
@@ -229,8 +328,29 @@ function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
         return { numStr, titleText };
     };
     const slots = [...det.rows];
+    // 항목이 칸보다 많으면 마지막 열 아래 빈 공간(주석·바닥글 위까지)에 같은 간격으로 칸을 더 만듦
+    if (items.length > slots.length && slots.length && slideH) {
+        const lastSlot = slots[slots.length - 1];
+        const g = det.groups[lastSlot.group] || {};
+        const pv = Object.values(det.pitch || {}).filter(v => v > 0).sort((a, b) => a - b);
+        const step = pv.length ? pv[Math.floor(pv.length / 2)] : (lastSlot.title.box?.h || 300000) * 1.5;
+        let limit = Math.round(slideH * 0.9);
+        // 이 열의 실제 가로 범위(번호·제목·시작쪽 상자)와 겹치는 아래쪽 도형까지만
+        const colBoxes = det.rows.filter(r => r.group === lastSlot.group).flatMap(r => [r.num, r.title, r.page].filter(x => x && x.box).map(x => x.box));
+        const left = colBoxes.length ? Math.min(...colBoxes.map(b => b.x)) : (g.x ?? 0);
+        const right = colBoxes.length ? Math.max(...colBoxes.map(b => b.x + b.w)) : (g.boundRight ?? Infinity);
+        (det.outsideLeaves || []).forEach(l => {
+            if (!l.box || l.box.y < (det.lastRowBottom || 0) - 10000 || l.box.y >= limit) return;
+            if (l.box.x < right && l.box.x + l.box.w > left) limit = l.box.y;
+        });
+        const half = lastSlot.half || (lastSlot.title.box?.h || 0) / 2;
+        for (let c = lastSlot.center + step; slots.length < items.length && c + half <= limit; c += step) {
+            slots.push({ virtual: true, level: -1, group: lastSlot.group, center: c, half, title: { text: '' }, leaves: [] });
+        }
+    }
     slots.forEach((slot, k) => {
         const it = items[k];
+        if (slot.virtual && !it) return;
         const oldTitle = slot.title.text;
         const oldPage = slot.page?.text || '';
         if (!it) {
@@ -238,7 +358,7 @@ function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
             rowUnits(slot).forEach(u => u.parentNode?.removeChild(u));
             return;
         }
-        if (slot.level === it.level || !tpl[it.level]) {
+        if (!slot.virtual && (slot.level === it.level || !tpl[it.level])) {
             const r = writeTexts(it, { title: slot.title.el, num: slot.num?.el, page: slot.page?.el, leader: slot.leader?.el }, slot, 0);
             log(it.code, '제목', oldTitle, r.titleText);
             if (slot.page) log(it.code, '시작쪽', oldPage, showPage ? it.page : '');
@@ -246,6 +366,7 @@ function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
         }
         // 칸 단계가 다르면 그 자리에 해당 단계 견본 행을 넣음 (위치는 그대로)
         const t = tpl[it.level];
+        if (!t) return;
         rowUnits(slot).forEach(u => u.parentNode?.removeChild(u));
         const dx = det.groups[slot.group].x - t.groupX;
         const dy = slot.center - t.row.center;
@@ -261,7 +382,9 @@ function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
         log(it.code, '제목', oldTitle, r.titleText);
         if (t.page) log(it.code, '시작쪽', oldPage, showPage ? it.page : '');
     });
-    if (items.length > slots.length) warnings.push(`${roman}장 장별 목차: 칸이 ${slots.length}개라 ${items.length - slots.length}개 항목을 넣지 못했습니다. 디자인 파일에 행을 늘려 주세요.`);
+    // 넘친 항목은 같은 디자인 슬라이드를 뒤에 추가해 이어서 작성 (updateTocDeck에서 처리)
+    const placed = Math.min(items.length, slots.length) - contRow;
+    const consumed = start + Math.max(0, placed);
     // 'n개 절', 머리글 장 언급
     if (det.chapterCount) {
         const label = countLabel(ch.sections.length, ch.sections.reduce((n, s) => n + s.subsections.length, 0), /항/.test(det.chapterCount.text));
@@ -274,8 +397,9 @@ function fillListSlide(doc, det, chapters, { showPage, log, warnings }) {
         log(roman, '머리글', m.text, next);
         setLeafText(m.el, next);
     });
-    return true;
+    return { consumed, total: totalItems, roman, slots: slots.length };
 }
+const items0Chapter = (ch) => ({ level: 0, isChapter: true, num: ch.num, roman: ch.roman, title: ch.title, page: '', code: ch.roman });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 4) 상세 목차 표 (덱 전체): 번호|목차|시작쪽 행을 순서대로 채움
@@ -288,7 +412,23 @@ function kindOfRow(tr, det, idx) {
     return idx === 0 ? 'header' : (t ? null : 'empty');
 }
 
-function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
+// 표 아래로 늘릴 수 있는 한계(EMU): 표 아래쪽에서 가로로 겹치는 첫 도형(주석·바닥글)의 위쪽, 없으면 슬라이드 아래 여백
+function tableBottomLimit(doc, frameEl, slideH) {
+    const f = readXfrm(frameEl);
+    if (!f) return null;
+    let limit = slideH ? Math.round(slideH * 0.9) : null;
+    const spTree = descendants(doc, 'spTree')[0];
+    elementChildren(spTree || doc).forEach(n => {
+        if (n === frameEl || !['sp', 'grpSp', 'graphicFrame', 'pic', 'cxnSp'].includes(n.localName)) return;
+        const b = readXfrm(n);
+        if (!b || b.cy === 0) return;
+        const overlapX = b.x < f.x + f.cx && b.x + b.cx > f.x;
+        if (overlapX && b.y >= f.y + f.cy - 20000 && (limit == null || b.y < limit)) limit = b.y;
+    });
+    return limit == null ? null : limit - 40000;
+}
+
+function fillDetailTables(entries, chapters, { showPage, logFor, warnings, slideH = null }) {
     // 단계별 견본 행 (어느 슬라이드든 처음 나온 것)
     const templates = {};
     entries.forEach(e => e.det.tbls.forEach(t => t.trs.forEach((tr, i) => {
@@ -327,7 +467,7 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
         }));
         return out;
     };
-    const slideCis = entries.map(e => romansOf(e).map(r => chapters.findIndex(c => c.roman === r)).filter(ci => ci >= 0));
+    const slideCis = entries.map(e => e.forceCis || romansOf(e).map(r => chapters.findIndex(c => c.roman === r)).filter(ci => ci >= 0));
     const placedAny = new Set(slideCis.flat());
     chapters.forEach((c, ci) => { if (!placedAny.has(ci)) warnings.push(`상세 목차 표에 ${c.roman || c.num}장 자리가 없어 넣지 못했습니다. 디자인 파일에 그 장의 표 슬라이드를 추가해 주세요.`); });
     const pointer = chapters.map(() => 0);
@@ -335,6 +475,7 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
     // 장 시작 행('Ⅲ | 현황분석', '(계속)' 아님)이 있는 슬라이드는 그 장을 처음부터 다시 채움
     // (예: 앞부분 상세 목차 2~6번과 장별 세부목차 7~12번이 같은 장을 각각 담는 경우)
     const startsOf = (e) => {
+        if (e.cont) return [];
         const out = [];
         e.det.tbls.forEach(t => t.trs.forEach((tr, idx) => {
             if (kindOfRow(tr, e.det, idx) !== 'ch') return;
@@ -344,14 +485,43 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
         }));
         return out;
     };
+    // 묶음(앞부분 상세 목차 / 장별 세부목차)마다 다 못 넣은 장을 모음 → 그 묶음의 마지막 슬라이드 뒤에 같은 디자인 슬라이드 추가
+    const leftovers = [];
+    const lastEiOf = {};
+    const noteLeft = (ci) => {
+        if (lastEiOf[ci] != null && pointer[ci] < chItems[ci].length) {
+            leftovers.push({ ci, left: chItems[ci].length - pointer[ci], lastEi: lastEiOf[ci], from: chItems[ci][pointer[ci]].code });
+        }
+    };
     entries.forEach((e, ei) => {
         const log = logFor(e.slideNo);
         const covered = new Set();
-        startsOf(e).forEach(ci => { pointer[ci] = 0; });
+        startsOf(e).forEach(ci => { noteLeft(ci); delete lastEiOf[ci]; pointer[ci] = 0; });
         const stream = slideCis[ei].flatMap(ci => chItems[ci].slice(pointer[ci]));
         let i = 0;
         e.det.tbls.forEach(t => {
             const slots = t.trs.filter((tr, idx) => kindOfRow(tr, e.det, idx) !== 'header');
+            // 넣을 행이 칸보다 많으면 표 아래 빈 공간(주석·바닥글 위까지)만큼 같은 서식 행을 늘림
+            {
+                const need = (i < stream.length ? contRows(stream[i]).length : 0) + (stream.length - i);
+                const lastSlot = slots[slots.length - 1];
+                const limit = need > slots.length && lastSlot ? tableBottomLimit(e.doc, t.frame.el, slideH) : null;
+                const xf0 = readXfrm(t.frame.el);
+                if (limit && xf0) {
+                    const rowH = parseInt(lastSlot.getAttribute('h') || '0', 10) || 300000;
+                    const tableH = t.trs.reduce((n, tr) => n + parseInt(tr.getAttribute('h') || '0', 10), 0);
+                    const canAdd = Math.max(0, Math.floor((limit - (xf0.y + tableH)) / rowH));
+                    const add = Math.min(canAdd, need - slots.length);
+                    let anchor = lastSlot;
+                    for (let k = 0; k < add; k++) {
+                        const nr = cloneRowBlank(lastSlot);
+                        anchor.parentNode.insertBefore(nr, anchor.nextSibling);
+                        anchor = nr;
+                        slots.push(nr);
+                        t.trs.push(nr);
+                    }
+                }
+            }
             const rows = i < stream.length ? contRows(stream[i]) : [];
             const start = i;
             while (i < stream.length && rows.length < slots.length) rows.push(stream[i++]);
@@ -364,6 +534,8 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
             t.trs.forEach((tr, idx) => { if (kindOfRow(tr, e.det, idx) === 'header') h += parseInt(tr.getAttribute('h') || '0', 10); });
             slots.forEach((tr, k) => {
                 const it = rows[k];
+                // 추가한 슬라이드는 남는 빈 행을 지워 내용만큼만 표시
+                if (!it && e.cont && k > 0) { tr.parentNode?.removeChild(tr); return; }
                 const cells = cellsOf(tr);
                 const old = { num: leafText(cells[e.det.numCol] || tr), title: leafText(cells[e.det.titleCol] || tr), page: e.det.pageCol >= 0 ? leafText(cells[e.det.pageCol] || tr) : '' };
                 let target = tr;
@@ -406,12 +578,14 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
         });
         // 이 슬라이드에서 채운 만큼 장별 진행
         stream.slice(0, i).forEach(it => { pointer[it.ci] += 1; });
+        slideCis[ei].forEach(ci => { lastEiOf[ci] = ei; });
         slideChapters.set(e, [...covered]);
         if (!covered.size) warnings.push(`${e.slideNo}번 슬라이드(상세 목차 표): 넣을 내용이 없어 빈 표로 남았습니다. 필요 없으면 삭제해 주세요.`);
     });
-    chapters.forEach((c, ci) => {
-        const left = chItems[ci].length - pointer[ci];
-        if (left > 0 && placedAny.has(ci)) warnings.push(`${c.roman || c.num}장 상세 목차: 표 칸이 모자라 ${left}행(${chItems[ci][pointer[ci]].code}부터)을 넣지 못했습니다. 디자인 파일에 행이나 슬라이드를 늘려 주세요.`);
+    chapters.forEach((c, ci) => noteLeft(ci));
+    leftovers.forEach(x => {
+        const c = chapters[x.ci];
+        warnings.push(`${c.roman || c.num}장 상세 목차: 표 칸이 모자라 ${x.left}행(${x.from}부터)을 넣지 못했습니다. 디자인 파일에 행이나 슬라이드를 늘려 주세요.`);
     });
     // 머리글 장 언급 'Ⅰ. 사업 개요 / Ⅱ. 환경분석 (1/2)'
     // 쪽 표기 (k/n): 장이 다시 시작되는 묶음(앞부분 상세 목차 / 장별 세부목차)마다 따로 셈
@@ -452,6 +626,7 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings }) {
         logFor(e.slideNo)('머리글', '장', l.text, next);
         setLeafText(l.el, next);
     });
+    return { leftovers };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -597,13 +772,14 @@ export async function updateTocDeck({ file, chapters, options = {} }) {
     const touched = new Map(); // path → doc
     const detailEntries = [];
     const blankEntries = [];
+    const extraSlides = []; // 같은 디자인으로 추가할 슬라이드 { basePath, xmls, footers }
 
     for (let si = 0; si < slides.length; si++) {
         const path = slides[si];
         const slideNo = si + 1;
         const doc = parseXml(await zip.file(path).async('string'));
         const xf = await layoutPlaceholderXfrms(zip, path);
-        const ctx = (area) => ({ showPage, log: makeLogger(changes, slideNo, area), warnings });
+        const ctx = (area) => ({ showPage, log: makeLogger(changes, slideNo, area), warnings, slideH: slideSize?.cy });
 
         const colTables = detectChapterTables(doc, xf);
         if (colTables.length) {
@@ -621,8 +797,7 @@ export async function updateTocDeck({ file, chapters, options = {} }) {
         let tables = null;
         try { tables = detectTables(doc, xf, slideSize); } catch { tables = null; }
         if (tables && tables.pageCol >= 0 && tables.templates.sec) {
-            detailEntries.push({ path, doc, det: tables, slideNo });
-            touched.set(path, doc);
+            detailEntries.push({ path, doc, det: tables, slideNo, xf, origXml: serializeXml(doc) });
             continue;
         }
         const blank = detectBlankDetailTable(doc, xf, slideSize);
@@ -633,14 +808,70 @@ export async function updateTocDeck({ file, chapters, options = {} }) {
         let det = null;
         try { det = detectTemplate(doc, xf, slideSize); } catch { det = null; }
         if (det && det.mode !== 'token' && det.chapterRoman && det.rows.length >= 2) {
-            if (fillListSlide(doc, det, included, ctx('장별 목차'))) touched.set(path, doc);
+            const origXml = serializeXml(doc);
+            const r = fillListSlide(doc, det, included, ctx('장별 목차'));
+            if (r) {
+                touched.set(path, doc);
+                // 항목이 칸보다 많으면 같은 디자인 슬라이드를 바로 뒤에 추가해 이어서 작성
+                const xmls = [];
+                let start = r.consumed;
+                for (let k = 1; start < r.total && k <= 10; k++) {
+                    const cdoc = parseXml(origXml);
+                    let cdet = null;
+                    try { cdet = detectTemplate(cdoc, xf, slideSize); } catch { cdet = null; }
+                    if (!cdet) break;
+                    const r2 = fillListSlide(cdoc, cdet, included, { showPage, slideH: slideSize?.cy, log: makeLogger(changes, `${slideNo}-추가${k}`, '장별 목차') }, start);
+                    if (!r2 || r2.consumed <= start) break;
+                    xmls.push(serializeXml(cdoc));
+                    start = r2.consumed;
+                }
+                if (xmls.length) {
+                    const f = footerOfDoc(doc);
+                    extraSlides.push({ basePath: path, xmls, footers: xmls.map((_, k) => nextFooter(f, k + 1)) });
+                    changes.push({ slide: slideNo, area: '장별 목차', where: r.roman, field: '슬라이드 추가', before: `${r.slots}칸`, after: `항목 ${r.total}개 → 같은 디자인 슬라이드 ${xmls.length}장 추가` });
+                }
+                if (start < r.total) warnings.push(`${r.roman}장 장별 목차: 칸이 모자라 ${r.total - start}개 항목을 넣지 못했습니다.`);
+            }
         }
     }
     if (detailEntries.length) {
-        fillDetailTables(detailEntries, included, { showPage, warnings, logFor: (slideNo) => makeLogger(changes, slideNo, '상세 목차(표)') });
+        // 칸이 모자란 장은 그 장의 마지막 슬라이드를 같은 디자인으로 복제해 이어서 작성 (반복)
+        let list = detailEntries.map(e => ({ ...e }));
+        let last = null;
+        for (let iter = 0; iter < 12; iter++) {
+            const ch = [];
+            const wr = [];
+            list.forEach(e => { e.doc = parseXml(e.origXml); e.det = detectTables(e.doc, e.xf, slideSize); });
+            const res = fillDetailTables(list, included, { showPage, warnings: wr, slideH: slideSize?.cy, logFor: (n) => makeLogger(ch, n, '상세 목차(표)') });
+            last = { ch, wr };
+            const lo = (res?.leftovers || []).filter(x => x.lastEi >= 0);
+            if (!lo.length) break;
+            const byEi = new Map();
+            lo.forEach(x => { if (!byEi.has(x.lastEi)) byEi.set(x.lastEi, []); byEi.get(x.lastEi).push(x.ci); });
+            [...byEi.entries()].sort((a, b) => b[0] - a[0]).map(([lastEi, cis]) => ({ lastEi, cis: cis.sort((a, b) => a - b) })).forEach(x => {
+                const base = list[x.lastEi];
+                const rootPath = base.rootPath || base.path;
+                const n = list.filter(e => e.rootPath === rootPath).length + 1;
+                list.splice(x.lastEi + 1, 0, {
+                    path: null, rootPath, origXml: base.rootXml || base.origXml, rootXml: base.rootXml || base.origXml,
+                    xf: base.xf, slideNo: `${base.rootSlideNo || base.slideNo}-추가${n}`, rootSlideNo: base.rootSlideNo || base.slideNo,
+                    cont: true, forceCis: x.cis
+                });
+            });
+        }
+        changes.push(...last.ch);
+        warnings.push(...last.wr);
+        list.forEach(e => { if (e.path) touched.set(e.path, e.doc); });
+        const byRoot = new Map();
+        list.forEach(e => { if (!e.path) { if (!byRoot.has(e.rootPath)) byRoot.set(e.rootPath, []); byRoot.get(e.rootPath).push(e); } });
+        byRoot.forEach((arr, rootPath) => {
+            const root = list.find(e => e.path === rootPath);
+            const f = footerOfDoc(root.doc);
+            extraSlides.push({ basePath: rootPath, xmls: arr.map(e => serializeXml(e.doc)), footers: arr.map((_, k) => nextFooter(f, k + 1)) });
+            changes.push({ slide: root.slideNo, area: '상세 목차(표)', where: '', field: '슬라이드 추가', before: '', after: `칸이 모자라 같은 디자인 슬라이드 ${arr.length}장 추가` });
+        });
     }
     // 빈 상세 목차 표: 슬라이드 제목의 장으로 채우고, 다른 상세 목차 슬라이드에 없는 장은 앞 슬라이드에 이어 붙임
-    const extraSlides = [];
     const footerFix = new Map(); // path → 원래 바닥글
     if (blankEntries.length) {
         const rowTpl = await loadRowTemplates([{ zip }, fallbackFile ? { file: fallbackFile } : null]);
@@ -668,15 +899,7 @@ export async function updateTocDeck({ file, chapters, options = {} }) {
                 last.lastIdx = bi;
             } else groups.push({ key, cis, items: [b], lastIdx: bi });
         });
-        const footerOf = (doc) => {
-            const sp = descendants(doc, 'sp').find(x => /^\s*목\s*차\s*[-–]/.test(leafText(x)));
-            return sp ? leafText(sp).trim() : null;
-        };
-        const nextFooter = (f, k) => {
-            if (!f) return null;
-            const m = f.match(/^(.*?)[-–](\d+)$/);
-            return m && /[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]/.test(m[1]) ? `${m[1]}-${parseInt(m[2], 10) + k}` : `${f}-${k + 1}`;
-        };
+        const footerOf = footerOfDoc;
         for (const g of groups) {
             const b = g.items[0];
             const nos = g.items.map(x => x.slideNo).join('·');
