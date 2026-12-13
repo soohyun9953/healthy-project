@@ -24,3 +24,9 @@ dist-ssr
 *.sw?
 
 .vercel
+
+# 로컬 전용 데이터·작업 파일 (저장소·배포 사이트에 올리지 않음)
+# - public/rag_data.json: 로컬 '지식베이스 갱신'이 내 PC 산출물 폴더로 만드는 RAG 데이터(문서 본문·PC 경로 포함)
+public/rag_data.json
+scratch/
+.gemini/

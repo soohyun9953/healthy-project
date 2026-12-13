@@ -13,7 +13,8 @@ export const loadRagData = async (forceRefresh = false) => {
     
     try {
         const response = await fetch('/rag_data.json');
-        if (!response.ok) throw new Error('RAG 데이터를 불러오는데 실패했습니다.');
+        // 배포 사이트에는 rag_data.json을 올리지 않음(보안) → 없으면 빈 지식베이스로 동작
+        if (!response.ok || !(response.headers.get('content-type') || '').includes('json')) return [];
         const data = await response.json();
         ragDataCache = data;
         return data;

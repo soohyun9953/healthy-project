@@ -415,6 +415,11 @@ const RagKnowledgeBase = ({ apiKey }) => {
                             <Sparkles size={16} style={{ color: '#38bdf8', filter: 'drop-shadow(0 0 2px rgba(56, 189, 248, 0.5))' }} />
                         </h2>
                         <p style={{ margin: '4px 0 0', fontSize: '14px', color: 'var(--text-secondary)' }}>데스크탑 산출물 폴더 기반 인덱싱 데이터 ({stats.count}개 파일, {stats.size}MB)</p>
+                        {!isLoading && stats.count === 0 && (
+                            <p data-testid="rag-empty-notice" style={{ margin: '6px 0 0', fontSize: '12.5px', color: '#fbbf24', lineHeight: 1.6 }}>
+                                보안을 위해 배포 사이트에는 산출물 문서를 올리지 않습니다. 내 PC에서 개발 서버(npm run dev)로 실행한 뒤 '지식베이스 갱신'을 누르면 내 산출물 폴더로 지식베이스를 만들 수 있습니다.
+                            </p>
+                        )}
                     </div>
                 </div>
 
