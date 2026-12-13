@@ -3638,7 +3638,39 @@ async function collectMasterSets(zip) {
  * @param {Array<Blob|File>} pptFilesArray 병합할 PPTX 파일 또는 Blob 목록
  * @returns {Promise<Blob>} 하나의 파일로 병합된 PPTX Blob
  */
-export async function mergeMultiplePptx(pptFilesArray) {
+// ── 병합용: PowerPoint 구역(p14:sectionLst) 읽기·쓰기 ──
+const SECTION_EXT_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
+function parsePresentationSections(presXml) {
+    const lst = presXml.match(/<p14:sectionLst\b[\s\S]*?<\/p14:sectionLst>/);
+    if (!lst) return null;
+    const sections = [];
+    for (const m of lst[0].matchAll(/<p14:section\b([^>]*)>([\s\S]*?)<\/p14:section>|<p14:section\b([^>]*)\/>/g)) {
+        const attrs = m[1] || m[3] || '';
+        const name = ((attrs.match(/\bname="([^"]*)"/) || [])[1]) || '';
+        const ids = [...(m[2] || '').matchAll(/<p14:sldId\b[^>]*\bid="(\d+)"/g)].map(x => x[1]);
+        sections.push({ name, ids });
+    }
+    return sections;
+}
+const xmlEscapeAttr = (t) => String(t).replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const newGuid = () => {
+    const u = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16); });
+    return `{${u.toUpperCase()}}`;
+};
+function writePresentationSections(presXml, sections) {
+    const body = sections.map(sec => `<p14:section name="${xmlEscapeAttr(sec.name)}" id="${newGuid()}"><p14:sldIdLst>${sec.ids.map(id => `<p14:sldId id="${id}"/>`).join('')}</p14:sldIdLst></p14:section>`).join('');
+    const ext = `<p:ext uri="${SECTION_EXT_URI}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${body}</p14:sectionLst></p:ext>`;
+    // 기존 구역 확장 제거 후 다시 넣음
+    let xml = presXml.replace(new RegExp(`<p:ext\\b[^>]*uri="${SECTION_EXT_URI.replace(/[{}]/g, '\\$&')}"[^>]*>[\\s\\S]*?<\\/p:ext>`), '');
+    if (/<p:extLst>/.test(xml)) xml = xml.replace(/<p:extLst>/, `<p:extLst>${ext}`);
+    else if (/<p:extLst\/>/.test(xml)) xml = xml.replace(/<p:extLst\/>/, `<p:extLst>${ext}</p:extLst>`);
+    else xml = xml.replace('</p:presentation>', `<p:extLst>${ext}</p:extLst></p:presentation>`);
+    return xml;
+}
+const baseNameOf = (name, i) => (name ? String(name).replace(/\.pptx$/i, '') : `파일 ${i + 1}`);
+
+export async function mergeMultiplePptx(pptFilesArray, fileNames = []) {
     if (!pptFilesArray || pptFilesArray.length === 0) {
         throw new Error('병합할 PPT 파일이 없습니다.');
     }
@@ -3657,6 +3689,30 @@ export async function mergeMultiplePptx(pptFilesArray) {
     if (!presXml || !presRelsXml || !ctXml) {
         throw new Error('첫 번째 PPT 파일의 내부 OpenXML 구조가 올바르지 않습니다.');
     }
+
+    // 구역(섹션): 병합 후 모든 슬라이드가 어느 구역엔가 속해야 PowerPoint가 복구 없이 연다
+    const baseSlideIds = [...presXml.matchAll(/<p:sldId\b[^>]*\bid="(\d+)"/gi)].map(m => m[1]);
+    const baseSections = parsePresentationSections(presXml);
+    let anySections = !!baseSections;
+    const mergedSections = [];
+    {
+        const covered = new Set();
+        (baseSections || []).forEach(sec => {
+            const ids = sec.ids.filter(id => baseSlideIds.includes(id));
+            ids.forEach(id => covered.add(id));
+            mergedSections.push({ name: sec.name, ids });
+        });
+        const rest = baseSlideIds.filter(id => !covered.has(id));
+        if (rest.length) mergedSections.push({ name: baseNameOf(fileNames[0], 0), ids: rest });
+    }
+
+    // 리소스 파일 접두어(f{n}_)는 베이스에 이미 있는 것(이전 병합본 등)과 겹치지 않게 고름
+    const usedPrefixNums = new Set();
+    Object.keys(baseZip.files).forEach(f => {
+        const m = f.match(/^ppt\/(?:media|charts|diagrams|drawings|embeddings|tags|theme)\/(?:_rels\/)?f(\d+)_/);
+        if (m) usedPrefixNums.add(parseInt(m[1], 10));
+    });
+    let nextPrefixNum = 1;
 
     // 베이스의 기본 슬라이드 레이아웃 경로 파악 (폴백용)
     let defaultLayoutTarget = '../slideLayouts/slideLayout1.xml';
@@ -3753,7 +3809,9 @@ export async function mergeMultiplePptx(pptFilesArray) {
 
         // 종속 리소스 복사 목록 (media, charts, diagrams, drawings, embeddings, tags, theme)
         // 충돌 방지를 위해 리소스 파일명에 f{fileIdx}_ 접두어를 붙임
-        const resourcePrefix = `f${fileIdx}_`;
+        while (usedPrefixNums.has(nextPrefixNum)) nextPrefixNum++;
+        usedPrefixNums.add(nextPrefixNum);
+        const resourcePrefix = `f${nextPrefixNum}_`;
         const pathRenameMap = {};
         const fullPathMap = {}; // 원본 절대경로 → 병합본 절대경로
 
@@ -3882,18 +3940,40 @@ export async function mergeMultiplePptx(pptFilesArray) {
                 .forEach(f => srcSlideFiles.push(f));
         }
 
-        // 슬라이드 복제 및 관계 매핑
+        // 새 슬라이드 이름·ID를 먼저 정함 (슬라이드 간 하이퍼링크·구역 연결에 사용)
+        const srcPathToNew = new Map();
         for (const srcSlidePath of srcSlideFiles) {
             currentSlideCount++;
+            maxSldIdNum++;
+            srcPathToNew.set(srcSlidePath, { fileName: `slide${currentSlideCount}.xml`, sldId: maxSldIdNum });
+        }
+        const srcIdToNewId = new Map();
+        for (const m of srcPresXml.matchAll(/<p:sldId\b[^>]*\bid="(\d+)"[^>]*\br:id="([^"]+)"/gi)) {
+            const np = srcPathToNew.get(srcRidToPath.get(m[2]));
+            if (np) srcIdToNewId.set(m[1], String(np.sldId));
+        }
+        {
+            const srcSections = parsePresentationSections(srcPresXml);
+            if (srcSections) anySections = true;
+            const covered = new Set();
+            (srcSections || []).forEach(sec => {
+                const ids = sec.ids.map(id => srcIdToNewId.get(id)).filter(Boolean);
+                ids.forEach(id => covered.add(id));
+                mergedSections.push({ name: sec.name, ids });
+            });
+            const rest = [...srcPathToNew.values()].map(v => String(v.sldId)).filter(id => !covered.has(id));
+            if (rest.length) mergedSections.push({ name: baseNameOf(fileNames[fileIdx], fileIdx), ids: rest });
+        }
+
+        // 슬라이드 복제 및 관계 매핑
+        for (const srcSlidePath of srcSlideFiles) {
             totalSlideCount++;
             maxRidNum++;
-            maxSldIdNum++;
 
-            const newSlideFileName = `slide${currentSlideCount}.xml`;
+            const { fileName: newSlideFileName, sldId: newSldId } = srcPathToNew.get(srcSlidePath);
             const newSlidePath = `ppt/slides/${newSlideFileName}`;
             const newRelsPath = `ppt/slides/_rels/${newSlideFileName}.rels`;
             const newRid = `rId${maxRidNum}`;
-            const newSldId = maxSldIdNum;
 
             let slideXml = await srcZip.file(srcSlidePath).async('text');
             const srcRelsPath = srcSlidePath.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
@@ -3914,6 +3994,16 @@ export async function mergeMultiplePptx(pptFilesArray) {
                     if (mapped) return `Target="${pptxRelativePath('ppt/slides', mapped)}"`;
                     if (existingLayouts.has(target)) return `Target="${target}"`;
                     return `Target="${defaultLayoutTarget}"`;
+                });
+
+                // 2-1) 같은 파일 안 다른 슬라이드로 가는 하이퍼링크(목차 링크 등)를 새 슬라이드 이름으로 연결
+                relsXml = relsXml.replace(/(<Relationship\b[^>]*Type="[^"]*\/relationships\/slide"[^>]*Target=")([^"]+)(")/gi, (m, a, target, b) => {
+                    const np = srcPathToNew.get(pptxResolvePath('ppt/slides', target));
+                    return np ? `${a}${np.fileName}${b}` : m;
+                });
+                relsXml = relsXml.replace(/(<Relationship\b[^>]*Target=")([^"]+)("[^>]*Type="[^"]*\/relationships\/slide")/gi, (m, a, target, b) => {
+                    const np = srcPathToNew.get(pptxResolvePath('ppt/slides', target));
+                    return np ? `${a}${np.fileName}${b}` : m;
                 });
 
                 // 3) 슬라이드 노트, 코멘트 등 단독 참조 관계 정리
@@ -3946,6 +4036,8 @@ export async function mergeMultiplePptx(pptFilesArray) {
             presXml = presXml.replace(/(<p:presentation\b[^>]*>)/, `$1<p:sldMasterIdLst>${newMasterIdEntries}</p:sldMasterIdLst>`);
         }
     }
+    // 구역: 어느 파일에든 구역이 있으면 모든 슬라이드를 구역에 넣어 다시 씀 (원본 구역 유지 + 구역 없는 파일은 파일명 구역)
+    if (anySections) presXml = writePresentationSections(presXml, mergedSections);
     baseZip.file('ppt/presentation.xml', presXml);
 
     // 2) ppt/_rels/presentation.xml.rels
