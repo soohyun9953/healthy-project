@@ -214,7 +214,8 @@ export async function loadPreloadedRagChunks() {
 
     try {
         const res = await fetch('/rag_data.json');
-        if (!res.ok) return [];
+        // 배포 사이트에는 rag_data.json을 올리지 않음(보안) → 없으면 사전 적재 없이 동작
+        if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) return [];
         const rawDocs = await res.json();
         if (!Array.isArray(rawDocs)) return [];
 
