@@ -1515,9 +1515,9 @@ export function fillCardTableSlides({ templateXml, layoutXfrms, slideSize, chapt
         // 샘플 카드 또는 기존 카드표 지우고 새 표 넣기
         if (det.fromCardTable) {
             const u = rowUnits({ leaves: [det.frame] })[0];
-            u.parentNode?.removeChild(u);
+            u?.parentNode?.removeChild(u);
         } else {
-            cards.forEach(c => c.members.forEach(l => { const u = rowUnits({ leaves: [l] })[0]; u.parentNode?.removeChild(u); }));
+            cards.forEach(c => c.members.forEach(l => { const u = rowUnits({ leaves: [l] })[0]; u?.parentNode?.removeChild(u); }));
         }
         const frame = parseXml(frameXml).documentElement;
         appendShape(spTree, doc.importNode ? doc.importNode(frame, true) : frame);
@@ -1725,7 +1725,7 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
     // 4) 같은 슬라이드 내 좌·우 표 행 균형 (동률이면 좌측 >= 우측 선호)
     const N = seq.length;
     const specOf = (kind) => probe.rowSpecs?.[kind] || probe.rowSpecs?.sec || probe.rowSpecs?.ch || { h: probe.rowH, availIn: 3.2, pt: 9.5, bold: false };
-    const rowUnits = (it) => {
+    const estimateRowUnits = (it) => {
         const sp = specOf(it.kind);
         const lines = Math.min(3, Math.max(1, Math.ceil(tableTextWidthIn(it.title, sp.pt, sp.bold) / sp.availIn)));
         return 1 + (lines - 1) * 0.55;
@@ -1736,13 +1736,13 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
     for (let a = 0; a < N; a++) {
         const cRows = contRows(seq[a]);
         const cLen = cRows.length;
-        const cUnits = cRows.reduce((s, r) => s + rowUnits(r), 0);
+        const cUnits = cRows.reduce((s, r) => s + estimateRowUnits(r), 0);
         let itUnits = 0;
         for (let b = a + 1; b <= N; b++) {
             const it = seq[b - 1];
             // 같은 표 안에서 새 장은 표 절반 이후에서 시작하지 않음
             if (b - 1 > a && it.kind === 'ch' && cLen + (b - 1 - a) > 0.5 * content) break;
-            itUnits += rowUnits(it);
+            itUnits += estimateRowUnits(it);
             const rLen = cLen + (b - a);
             const uLen = cUnits + itUnits;
             if ((rLen > content || uLen > maxUnits) && b > a + 1) break;
@@ -1859,7 +1859,7 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
             const rows = tables[ti] || [];
             if (!rows.length) {
                 const u = rowUnits({ leaves: [t.frame] })[0];
-                u.parentNode?.removeChild(u);
+                u?.parentNode?.removeChild(u);
                 return;
             }
             let h = 0;

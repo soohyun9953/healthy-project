@@ -211,7 +211,7 @@ function fillChapterTable(t, chapters, { showPage, log, warnings }) {
 // 2) 장 카드(도형)
 // ─────────────────────────────────────────────────────────────────────────────
 function fillCards(det, chapters, { showPage, log, warnings }) {
-    const removeLeaf = (l) => { const u = rowUnits({ leaves: [l] })[0]; u.parentNode?.removeChild(u); };
+    const removeLeaf = (l) => { const u = rowUnits({ leaves: [l] })[0]; u?.parentNode?.removeChild(u); };
     const withSub = det.cards.some(c => c.count && /항/.test(c.count.text));
     det.cards.forEach(card => {
         const roman = card.roman.text.trim();
@@ -515,7 +515,7 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings, slide
             return { t, slots, origLen: slots.length, maxLen: Math.max(1, slots.length + canAdd), origHadBlank };
         });
 
-        const T = tblMetas.length;
+        const numTbls = tblMetas.length;
         const validSegs = (ti, a) => {
             const cap = tblMetas[ti].maxLen;
             if (a >= stream.length) return [{ b: a, rows: [] }];
@@ -537,18 +537,18 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings, slide
         // 1차로 이 슬라이드에 최대로 담을 수 있는 끝 위치 확인
         {
             let cur = 0;
-            for (let ti = 0; ti < T && cur < stream.length; ti++) {
+            for (let ti = 0; ti < numTbls && cur < stream.length; ti++) {
                 const segs = validSegs(ti, cur);
                 cur = segs[segs.length - 1].b;
             }
             maxEnd = cur;
         }
         const fitsAll = maxEnd >= stream.length;
-        const minAcceptEnd = fitsAll ? stream.length : Math.max(1, maxEnd - Math.floor((tblMetas[T - 1]?.maxLen || 20) * 0.35));
+        const minAcceptEnd = fitsAll ? stream.length : Math.max(1, maxEnd - Math.floor((tblMetas[numTbls - 1]?.maxLen || 20) * 0.35));
 
         const planSegs = [];
         const searchPlan = (ti, cur) => {
-            if (ti === T) {
+            if (ti === numTbls) {
                 if (cur < minAcceptEnd) return;
                 const active = planSegs.filter(s => s.rows.length > 0);
                 let subBreaks = 0;
@@ -585,7 +585,7 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings, slide
                 return;
             }
             const segs = validSegs(ti, cur);
-            const cands = T <= 2
+            const cands = numTbls <= 2
                 ? segs
                 : segs.filter((s, si, arr) => si >= arr.length - 3 || (s.b < stream.length && stream[s.b].kind !== 'sub') || s.b === stream.length);
             // 한 표에 다 들어간 경우 다음 표는 비워 둘 수도 있음
