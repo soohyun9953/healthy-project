@@ -416,7 +416,7 @@ function kindOfRow(tr, det, idx) {
 function tableBottomLimit(doc, frameEl, slideH) {
     const f = readXfrm(frameEl);
     if (!f) return null;
-    let limit = slideH ? Math.round(slideH * 0.9) : null;
+    let limit = slideH ? Math.round(slideH * 0.92) : null;
     const spTree = descendants(doc, 'spTree')[0];
     elementChildren(spTree || doc).forEach(n => {
         if (n === frameEl || !['sp', 'grpSp', 'graphicFrame', 'pic', 'cxnSp'].includes(n.localName)) return;
@@ -498,44 +498,136 @@ function fillDetailTables(entries, chapters, { showPage, logFor, warnings, slide
         const covered = new Set();
         startsOf(e).forEach(ci => { noteLeft(ci); delete lastEiOf[ci]; pointer[ci] = 0; });
         const stream = slideCis[ei].flatMap(ci => chItems[ci].slice(pointer[ci]));
-        let i = 0;
-        e.det.tbls.forEach(t => {
+        // 슬라이드 내 모든 표의 가용 최대 행 수(원래 칸 + 아래 여유 공간)를 먼저 구하고,
+        // 가능하면 다음 표(우측 표·다음 슬라이드) 첫 줄이 'x.'(절) 또는 장으로 시작하도록 표별 행 배분을 결정
+        const tblMetas = e.det.tbls.map(t => {
             const slots = t.trs.filter((tr, idx) => kindOfRow(tr, e.det, idx) !== 'header');
-            // 넣을 행이 칸보다 많으면 표 아래 빈 공간(주석·바닥글 위까지)만큼 같은 서식 행을 늘림
-            {
-                const need = (i < stream.length ? contRows(stream[i]).length : 0) + (stream.length - i);
-                const lastSlot = slots[slots.length - 1];
-                const limit = need > slots.length && lastSlot ? tableBottomLimit(e.doc, t.frame.el, slideH) : null;
-                const xf0 = readXfrm(t.frame.el);
-                if (limit && xf0) {
-                    const rowH = parseInt(lastSlot.getAttribute('h') || '0', 10) || 300000;
-                    const tableH = t.trs.reduce((n, tr) => n + parseInt(tr.getAttribute('h') || '0', 10), 0);
-                    const canAdd = Math.max(0, Math.floor((limit - (xf0.y + tableH)) / rowH));
-                    const add = Math.min(canAdd, need - slots.length);
-                    let anchor = lastSlot;
-                    for (let k = 0; k < add; k++) {
-                        const nr = cloneRowBlank(lastSlot);
-                        anchor.parentNode.insertBefore(nr, anchor.nextSibling);
-                        anchor = nr;
-                        slots.push(nr);
-                        t.trs.push(nr);
+            const origHadBlank = slots.some(tr => cellsOf(tr).every(tc => !leafText(tc).trim()));
+            const lastSlot = slots[slots.length - 1];
+            const limit = lastSlot ? tableBottomLimit(e.doc, t.frame.el, slideH) : null;
+            const xf0 = readXfrm(t.frame.el);
+            let canAdd = 0;
+            if (limit && xf0 && lastSlot) {
+                const rowH = parseInt(lastSlot.getAttribute('h') || '0', 10) || 300000;
+                const tableH = t.trs.reduce((n, tr) => n + parseInt(tr.getAttribute('h') || '0', 10), 0);
+                canAdd = Math.max(0, Math.floor((limit - (xf0.y + tableH)) / rowH));
+            }
+            return { t, slots, origLen: slots.length, maxLen: Math.max(1, slots.length + canAdd), origHadBlank };
+        });
+
+        const T = tblMetas.length;
+        const validSegs = (ti, a) => {
+            const cap = tblMetas[ti].maxLen;
+            if (a >= stream.length) return [{ b: a, rows: [] }];
+            const cRows = contRows(stream[a]);
+            const out = [];
+            for (let b = a + 1; b <= stream.length; b++) {
+                const rLen = cRows.length + (b - a);
+                if (rLen > cap && b > a + 1) break;
+                const last = stream[b - 1];
+                if (b < stream.length && (last.kind === 'ch' || (last.kind === 'sec' && stream[b].kind === 'sub'))) continue;
+                out.push({ b, rows: [...cRows, ...stream.slice(a, b)] });
+            }
+            if (!out.length) out.push({ b: a + 1, rows: [...cRows, stream[a]] });
+            return out;
+        };
+
+        let bestPlan = null;
+        let maxEnd = 0;
+        // 1차로 이 슬라이드에 최대로 담을 수 있는 끝 위치 확인
+        {
+            let cur = 0;
+            for (let ti = 0; ti < T && cur < stream.length; ti++) {
+                const segs = validSegs(ti, cur);
+                cur = segs[segs.length - 1].b;
+            }
+            maxEnd = cur;
+        }
+        const fitsAll = maxEnd >= stream.length;
+        const minAcceptEnd = fitsAll ? stream.length : Math.max(1, maxEnd - Math.floor((tblMetas[T - 1]?.maxLen || 20) * 0.35));
+
+        const planSegs = [];
+        const searchPlan = (ti, cur) => {
+            if (ti === T) {
+                if (cur < minAcceptEnd) return;
+                const active = planSegs.filter(s => s.rows.length > 0);
+                let subBreaks = 0;
+                for (let k = 0; k < active.length; k++) {
+                    const endB = active[k].b;
+                    if (k + 1 < active.length) {
+                        const nxt = stream[endB];
+                        if (nxt?.kind === 'sub') subBreaks += 1;
+                        else if (nxt?.kind === 'sec') {
+                            const r0 = active[k].rows.length;
+                            const r1 = active[k + 1].rows.length;
+                            if (r0 < Math.max(6, Math.floor(tblMetas[k].maxLen * 0.4)) && r1 - r0 > Math.ceil(tblMetas[k].maxLen * 0.4)) subBreaks += 2;
+                        }
+                    } else if (cur < stream.length && stream[cur]?.kind === 'sub') {
+                        subBreaks += 1;
                     }
                 }
+                let bal = 0;
+                for (let k = 0; k < active.length - 1; k++) {
+                    const r0 = active[k].rows.length;
+                    const r1 = active[k + 1].rows.length;
+                    bal += (r0 - r1) ** 2 * 10 + (r0 < r1 ? 3 : 0);
+                }
+                // 넘치는 슬라이드는 최대한 많이 채우는 쪽 선호
+                const unplaced = stream.length - cur;
+                const tablesUsed = active.length;
+                const score = [fitsAll ? 0 : 1, subBreaks, unplaced * 25 + (fitsAll && tablesUsed === 1 ? -50 : 0) + bal];
+                const better = !bestPlan || score[0] < bestPlan.score[0]
+                    || (score[0] === bestPlan.score[0] && (score[1] < bestPlan.score[1]
+                        || (score[1] === bestPlan.score[1] && score[2] < bestPlan.score[2])));
+                if (better) {
+                    bestPlan = { rowsByTable: planSegs.map(s => s.rows), next: cur, score };
+                }
+                return;
             }
-            const rows = i < stream.length ? contRows(stream[i]) : [];
-            const start = i;
-            while (i < stream.length && rows.length < slots.length) rows.push(stream[i++]);
-            // 표 끝에 장·절 제목만 남지 않게
-            while (i < stream.length && i - start > 1) {
-                const last = rows[rows.length - 1];
-                if (last.kind === 'ch' || (last.kind === 'sec' && stream[i].kind === 'sub')) { rows.pop(); i--; } else break;
+            const segs = validSegs(ti, cur);
+            const cands = T <= 2
+                ? segs
+                : segs.filter((s, si, arr) => si >= arr.length - 3 || (s.b < stream.length && stream[s.b].kind !== 'sub') || s.b === stream.length);
+            // 한 표에 다 들어간 경우 다음 표는 비워 둘 수도 있음
+            for (let si = 0; si < cands.length; si++) {
+                planSegs.push(cands[si]);
+                searchPlan(ti + 1, cands[si].b);
+                planSegs.pop();
+            }
+        };
+        if (stream.length > 0) searchPlan(0, 0);
+        const i = bestPlan ? bestPlan.next : 0;
+
+        tblMetas.forEach((meta, ti) => {
+            const { t, slots, origHadBlank } = meta;
+            const rows = bestPlan ? (bestPlan.rowsByTable[ti] || []) : [];
+            const lastSlot = slots[slots.length - 1];
+            if (rows.length > slots.length && lastSlot) {
+                const add = rows.length - slots.length;
+                let anchor = lastSlot;
+                for (let k = 0; k < add; k++) {
+                    const nr = cloneRowBlank(lastSlot);
+                    anchor.parentNode.insertBefore(nr, anchor.nextSibling);
+                    anchor = nr;
+                    slots.push(nr);
+                    t.trs.push(nr);
+                }
             }
             let h = 0;
             t.trs.forEach((tr, idx) => { if (kindOfRow(tr, e.det, idx) === 'header') h += parseInt(tr.getAttribute('h') || '0', 10); });
             slots.forEach((tr, k) => {
                 const it = rows[k];
-                // 추가한 슬라이드는 남는 빈 행을 지워 내용만큼만 표시
-                if (!it && e.cont && k > 0) { tr.parentNode?.removeChild(tr); return; }
+                // 추가한 슬라이드이거나 원래 빈 칸 없는 표에서 앞 표로 옮겨져 남은 끝 행은 제거해 깔끔히 마감
+                if (!it && ((e.cont && k > 0) || (!origHadBlank && rows.length > 0))) {
+                    if (!origHadBlank && !e.cont) {
+                        const cells = cellsOf(tr);
+                        const oldNum = leafText(cells[e.det.numCol] || tr);
+                        const oldTitle = leafText(cells[e.det.titleCol] || tr);
+                        if (oldNum || oldTitle) log('행 정리', '삭제', `${oldNum} ${oldTitle}`.trim(), '');
+                    }
+                    tr.parentNode?.removeChild(tr);
+                    return;
+                }
                 const cells = cellsOf(tr);
                 const old = { num: leafText(cells[e.det.numCol] || tr), title: leafText(cells[e.det.titleCol] || tr), page: e.det.pageCol >= 0 ? leafText(cells[e.det.pageCol] || tr) : '' };
                 let target = tr;

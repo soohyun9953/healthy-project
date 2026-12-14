@@ -974,12 +974,47 @@ export function fillTemplateSlides({ templateXml, layoutXfrms, slideSize, items,
             pos = place(pageItems, f) || place(pageItems, MIN_F);
             if (f < 0.95) warnings.push(`${pages.length > 1 ? `${pi + 1}번째 장: ` : ''}행 간격을 ${Math.round((1 - f) * 100)}% 좁혔습니다.`);
         }
-        // 여러 열에 걸치면 열 높이를 고르게 (한 열에 몰리고 다음 열에 몇 줄만 남지 않도록)
+        // 여러 열에 걸치면 열 높이를 고르게 하되, 가능하면 다음 열 첫 줄이 상위 단계('x.' 절/장)로 시작하도록 분할
         if (pos && new Set(pos.map(p => p.g)).size > 1) {
+            const secLevel = probe.topIsChapter ? 1 : 0;
+            const evalPos = (cand) => {
+                if (!cand) return null;
+                const byG = new Map();
+                cand.forEach(o => { if (!byG.has(o.g)) byG.set(o.g, []); byG.get(o.g).push(o); });
+                const cols = [...byG.keys()].sort((a, b) => a - b);
+                let subBreaks = 0;
+                let bal = 0;
+                for (let ci = 0; ci < cols.length; ci++) {
+                    const colRows = byG.get(cols[ci]);
+                    if (ci > 0) {
+                        const firstReal = colRows.find(o => !o.item.cont) || colRows[0];
+                        const prevLen = byG.get(cols[ci - 1]).length;
+                        const curLen = colRows.length;
+                        if (firstReal.item.level > secLevel) subBreaks += 1;
+                        else if (prevLen < 4 && curLen - prevLen > 6) subBreaks += 2;
+                        bal += (prevLen - curLen) ** 2 * 10 + (prevLen < curLen ? 3 : 0);
+                    }
+                }
+                return { cols: cols.length, subBreaks, bal };
+            };
             let lo = Math.min(...groups.map(g => g.y0));
             let hi = bottomLimit;
             for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; if (place(pageItems, f, mid)) hi = mid; else lo = mid; }
-            pos = place(pageItems, f, hi) || pos;
+            let bestPos = place(pageItems, f, hi) || pos;
+            let bestScore = evalPos(bestPos);
+            const STEPS = 28;
+            for (let s = 1; s <= STEPS; s++) {
+                const lim = hi + ((bottomLimit - hi) * s) / STEPS;
+                const cand = place(pageItems, f, lim);
+                const sc = evalPos(cand);
+                if (!sc) continue;
+                const better = !bestScore
+                    || sc.cols < bestScore.cols
+                    || (sc.cols === bestScore.cols && (sc.subBreaks < bestScore.subBreaks
+                        || (sc.subBreaks === bestScore.subBreaks && sc.bal < bestScore.bal)));
+                if (better) { bestPos = cand; bestScore = sc; }
+            }
+            pos = bestPos;
         }
 
         const doc = parseXml(templateXml);
@@ -1532,6 +1567,19 @@ function applyRomanFont(doc, face = ROMAN_FONT) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3-3) 표형 상세 목차: 표 행(장·절·항)을 복제해 표 2개(좌·우)로 이어 채움, 넘치면 다음 장
 // ─────────────────────────────────────────────────────────────────────────────
+// 표 셀 내 한글(KoPub돋움체 등) 실제 줄바꿈 폭 추정(인치)
+function tableTextWidthIn(text, pt, bold = false) {
+    let em = 0;
+    for (const ch of String(text || '')) {
+        if (/[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(ch)) em += 0.85;
+        else if (/[A-Z]/.test(ch)) em += 0.60;
+        else if (/[a-z0-9]/.test(ch)) em += 0.50;
+        else if (ch === ' ') em += 0.28;
+        else em += 0.34;
+    }
+    return em * (pt || 9.5) / 72 * (bold ? 1.04 : 1);
+}
+
 function detectTables(slideDoc, layoutXfrms, slideSize) {
     const spTree = descendants(slideDoc, 'spTree')[0];
     const leaves = collectLeaves(spTree, layoutXfrms);
@@ -1571,13 +1619,32 @@ function detectTables(slideDoc, layoutXfrms, slideSize) {
     }));
     if (!templates.sec && !templates.ch) return null;
     const rowH = median(allRows.map(r => r.h).filter(Boolean)) || 0.21 * IN;
-    // 표 아래 한계: 표 영역 아래쪽 첫 글상자(주석 등) 또는 슬라이드 92%
+    // 표 아래 한계: 표 가로 영역과 겹치는 아래쪽 글상자(주석·바닥글 등) 또는 슬라이드 92%
     const top = Math.min(...frames.map(f => f.box.y));
-    const below = leaves.filter(l => l.hasText && l.box.y > top + 1 * IN).map(l => l.box.y);
+    const tableLeft = Math.min(...frames.map(f => f.box.x));
+    const tableRight = Math.max(...frames.map(f => f.box.x + f.box.w));
+    const below = leaves
+        .filter(l => l.hasText && l.box.y > Math.max(top + 2 * IN, slideSize.cy * 0.75)
+            && l.box.x < tableRight && l.box.x + l.box.w > tableLeft)
+        .map(l => l.box.y);
     const limitY = Math.min(slideSize.cy * 0.92, ...below);
     // 행 종류(장·절·항)마다 높이가 다를 수 있어 가장 높은 행 기준으로 칸 수 계산 (아래 주석·바닥글 침범 방지)
     const tallest = Math.max(rowH, ...Object.values(templates).map(tr => parseInt(tr.getAttribute('h') || '0', 10)));
     const capacity = Math.max(4, Math.floor((limitY - top) / tallest));
+    // 제목 칸 가로폭·여백·글자 크기 (2줄 줄바꿈 행 높이 보정용)
+    const gridCols = descendants(tbls[0].tbl, 'gridCol').map(c => parseInt(c.getAttribute('w') || '0', 10));
+    const titleColW = gridCols[titleCol] || Math.round(tbls[0].frame.box.w * 0.72);
+    const rowSpecs = {};
+    Object.entries(templates).forEach(([k, tr]) => {
+        const tc = elementChildren(tr).filter(n => n.localName === 'tc')[titleCol];
+        const tcPr = tc && firstChild(tc, 'tcPr');
+        const marL = tcPr?.getAttribute('marL') != null ? parseInt(tcPr.getAttribute('marL'), 10) : 54864;
+        const marR = tcPr?.getAttribute('marR') != null ? parseInt(tcPr.getAttribute('marR'), 10) : 36576;
+        const pt = (tc && leafFontSize(tc)) || (k === 'sub' ? 9 : k === 'ch' ? 10 : 9.5);
+        const bold = tc ? isBoldLeaf(tc) : k !== 'sub';
+        const h = parseInt(tr.getAttribute('h') || '0', 10) || rowH;
+        rowSpecs[k] = { h, availIn: Math.max(0.8, (titleColW - marL - marR) / IN), pt, bold };
+    });
     // 샘플의 장 (머리글 언급 치환용)
     let mention = null;
     const chRow = allRows.find(r => kindOf(r, 1) === 'ch');
@@ -1599,7 +1666,7 @@ function detectTables(slideDoc, layoutXfrms, slideSize) {
         const title = near.filter(l => l !== count && !TOC_MARKER_RE.test(l.text)).sort((a, b) => a.box.y - b.box.y)[0] || null;
         panel = { roman: bigRoman, title, count, outside: leaves.filter(l => !inFrame(l) && !frames.includes(l)) };
     }
-    return { spTree, tbls, numCol, pageCol, titleCol, templates, rowH, capacity, mention, leaves, panel };
+    return { spTree, tbls, numCol, pageCol, titleCol, templates, rowH, capacity, rowSpecs, mention, leaves, panel };
 }
 
 // 장 표시 패널 채우기 (좁은 제목 칸은 두 줄로 늘리고 아래 도형을 내림)
@@ -1651,55 +1718,117 @@ export function fillTableSlides({ templateXml, layoutXfrms, slideSize, chapters,
         if (it.kind === 'sub' && it.sec) out.push(cont(it.sec));
         return out;
     };
-    // 한 장 채우기 (target: 표당 최대 행 수)
-    const simulate = (i, target) => {
-        const tables = [];
-        let j = i;
-        let used = 0;
-        let stopped = false;
-        for (let t = 0; t < T && j < seq.length && !stopped; t++) {
-            const rows = contRows(seq[j]);
-            const start = j;
-            while (j < seq.length && rows.length < target) {
-                const it = seq[j];
-                if (it.kind === 'ch' && j > i) {
-                    // 새 장은 이 쪽이 절반 이상 찼으면 다음 쪽에서 시작
-                    if (used + rows.length > 0.5 * T * content) { stopped = true; break; }
-                    // 표 아래쪽(절반 이후)에서 시작하게 되면 오른쪽 표로, 마지막 표면 다음 쪽으로
-                    if (rows.length > 0.5 * target) {
-                        if (t === T - 1) stopped = true;
-                        break;
+    // 표·슬라이드 최적 분할 (DP):
+    // 1) 총 슬라이드 수 최소화
+    // 2) 총 표(열) 수 최소화 — 한 표에 다 들어가면 왼쪽 표만 사용
+    // 3) 절 중간('x.x') 분할 최소화 — 좌측 여유 공간을 활용해 다음 표 첫 줄이 가능하면 'x.'(절) 또는 장으로 시작
+    // 4) 같은 슬라이드 내 좌·우 표 행 균형 (동률이면 좌측 >= 우측 선호)
+    const N = seq.length;
+    const specOf = (kind) => probe.rowSpecs?.[kind] || probe.rowSpecs?.sec || probe.rowSpecs?.ch || { h: probe.rowH, availIn: 3.2, pt: 9.5, bold: false };
+    const rowUnits = (it) => {
+        const sp = specOf(it.kind);
+        const lines = Math.min(3, Math.max(1, Math.ceil(tableTextWidthIn(it.title, sp.pt, sp.bold) / sp.availIn)));
+        return 1 + (lines - 1) * 0.55;
+    };
+    const maxUnits = content + 0.75;
+
+    const edges = Array.from({ length: N }, () => []);
+    for (let a = 0; a < N; a++) {
+        const cRows = contRows(seq[a]);
+        const cLen = cRows.length;
+        const cUnits = cRows.reduce((s, r) => s + rowUnits(r), 0);
+        let itUnits = 0;
+        for (let b = a + 1; b <= N; b++) {
+            const it = seq[b - 1];
+            // 같은 표 안에서 새 장은 표 절반 이후에서 시작하지 않음
+            if (b - 1 > a && it.kind === 'ch' && cLen + (b - 1 - a) > 0.5 * content) break;
+            itUnits += rowUnits(it);
+            const rLen = cLen + (b - a);
+            const uLen = cUnits + itUnits;
+            if ((rLen > content || uLen > maxUnits) && b > a + 1) break;
+            // 표 끝에 장·절 제목만 남지 않게 (하위 항목이 바로 이어지는 경우)
+            if (b < N && (it.kind === 'ch' || (it.kind === 'sec' && seq[b].kind === 'sub'))) continue;
+            edges[a].push({ b, rLen });
+        }
+        if (!edges[a].length) edges[a].push({ b: a + 1, rLen: cLen + 1 });
+    }
+
+    const betterCost = (a, b) => {
+        for (let k = 0; k < 4; k++) {
+            if (a[k] !== b[k]) return a[k] < b[k];
+        }
+        return false;
+    };
+    const breakPenalty = (idx, prevRows, nextRows) => {
+        if (idx >= N) return 0;
+        const k = seq[idx].kind;
+        if (k === 'ch') return 0;
+        if (k === 'sec') {
+            // 앞 표가 지나치게 비어(< 40%) 우측만 비대해지는 극단적 분할 방지
+            if (prevRows < Math.max(6, Math.floor(content * 0.4)) && nextRows - prevRows > Math.ceil(content * 0.4)) return 2;
+            return 0;
+        }
+        return 1; // 'sub'('x.x') 중간 분할 페널티
+    };
+
+    const INF = [1e9, 1e9, 1e9, 1e18];
+    const dp = Array.from({ length: N + 1 }, () => INF);
+    const choice = new Array(N + 1).fill(null);
+    dp[N] = [0, 0, 0, 0];
+
+    for (let idx = N - 1; idx >= 0; idx--) {
+        const segs = [];
+        const dfs = (tIdx, curIdx, usedRows) => {
+            if (tIdx >= 1) {
+                const canStop = curIdx === N || tIdx === T || (seq[curIdx].kind === 'ch' && usedRows > 0.5 * T * content);
+                if (canStop && dp[curIdx][0] < 1e9) {
+                    const rem = dp[curIdx];
+                    let subB = 0;
+                    for (let k = 0; k < segs.length; k++) {
+                        if (k + 1 < segs.length) {
+                            subB += breakPenalty(segs[k].b, segs[k].rLen, segs[k + 1].rLen);
+                        } else if (curIdx < N) {
+                            subB += (seq[curIdx].kind === 'ch' || seq[curIdx].kind === 'sec') ? 0 : 1;
+                            if (seq[curIdx].kind !== 'ch' && usedRows < 0.6 * T * content) subB += 2;
+                        }
+                    }
+                    let bal = 0;
+                    for (let k = 0; k < segs.length - 1; k++) {
+                        const r0 = segs[k].rLen;
+                        const r1 = segs[k + 1].rLen;
+                        bal += (r0 - r1) ** 2 * 10 + (r0 < r1 ? 3 : 0);
+                    }
+                    if (curIdx < N && seq[curIdx].kind !== 'ch') {
+                        bal += (T * content - usedRows) * 15;
+                    }
+                    const cand = [1 + rem[0], segs.length + rem[1], subB + rem[2], bal + rem[3]];
+                    if (betterCost(cand, dp[idx])) {
+                        dp[idx] = cand;
+                        choice[idx] = { segs: segs.map(s => ({ ...s })), next: curIdx };
                     }
                 }
-                rows.push(it);
-                j++;
             }
-            if (j === start && j < seq.length && !stopped) { rows.push(seq[j]); j++; }
-            // 표 끝에 장·절 제목만 남지 않게
-            while (!stopped && j < seq.length && j - start > 1) {
-                const last = rows[rows.length - 1];
-                if (last.kind === 'ch' || (last.kind === 'sec' && seq[j].kind === 'sub')) { rows.pop(); j--; } else break;
+            if (tIdx === T || curIdx === N) return;
+            if (tIdx >= 1 && seq[curIdx].kind === 'ch' && usedRows > 0.5 * T * content) return;
+            const cands = T <= 2
+                ? edges[curIdx]
+                : edges[curIdx].filter((e, ei, arr) => ei >= arr.length - 3 || (e.b < N && seq[e.b].kind !== 'sub'));
+            for (let ei = 0; ei < cands.length; ei++) {
+                const e = cands[ei];
+                segs.push({ a: curIdx, b: e.b, rLen: e.rLen });
+                dfs(tIdx + 1, e.b, usedRows + e.rLen);
+                segs.pop();
             }
-            used += rows.length;
-            tables.push(rows);
-        }
-        return { tables, next: j, stopped };
-    };
+        };
+        dfs(0, idx, 0);
+    }
+
     const pages = [];
-    let i = 0;
-    while (i < seq.length) {
-        let r = simulate(i, content);
-        if (r.next >= seq.length || r.stopped) {
-            // 이 장(slide)에서 끝나는 내용은 좌·우 표에 고르게
-            const total = r.tables.reduce((n, t) => n + t.length, 0);
-            // 한 표에 다 들어가면 왼쪽 표만 사용 (짧은 장을 좌·우로 쪼개지 않음)
-            for (let tg = Math.ceil(total / T); total > content && tg < content; tg++) {
-                const b = simulate(i, tg);
-                if (b.next === r.next) { r = b; break; }
-            }
-        }
-        pages.push(r.tables);
-        i = r.next;
+    for (let cur = 0; cur < N;) {
+        const step = choice[cur];
+        if (!step) break;
+        pages.push(step.segs.map(({ a, b }) => [...contRows(seq[a]), ...seq.slice(a, b)]));
+        cur = step.next;
     }
 
     // 장별 쪽 수 (제목의 (1/2) 표기)
