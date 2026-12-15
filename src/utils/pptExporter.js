@@ -2412,7 +2412,9 @@ export async function processPptBatch(pptFile, options) {
                     else el.appendChild(pPr);
                 }
 
-                if (!pPr.hasAttribute('eaLnBrk')) {
+                // 💡 속성이 없는 경우뿐 아니라 eaLnBrk="1" / latinLnBrk="1"이 명시된 단락도
+                //    (예: 다른 템플릿에서 복사된 텍스트) 반드시 "0"으로 강제해야 단어 잘림이 해소됩니다.
+                if (pPr.getAttribute('eaLnBrk') !== '0' || pPr.getAttribute('latinLnBrk') !== '0') {
                     pPr.setAttribute('eaLnBrk', '0');
                     pPr.setAttribute('latinLnBrk', '0');
                     totalWordWrapPrevented++;
