@@ -1627,14 +1627,9 @@ export async function processPptBatch(pptFile, options) {
         });
     }
 
-    // 💡 [1.5단계: 상단 목차 넘버링 분석 및 오류 자동 수정]
-    // 표준산출물 검증(넘버링 및 목차 검증)과 같은 규칙 엔진(tocNumberingRules)으로 기대 번호를 계산해 교정
-    if (fix_title_numbering) {
-        const tocSlides = [];
-        const tocDocs = [];
-
-        slideFileList.forEach(slide_path => {
-            const xml_doc = parser.parseFromString(zip.file(slide_path).asText(), 'application/xml');
+    // 슬라이드 상단 헤더 후보 도형 수집 (1.5단계 넘버링 교정 · 2단계 연속 페이지 표기 공용)
+    // 반환: [{ text, x, y, isTitle, ref(t 노드 배열) }] → classifyHeaderBoxes로 우측/좌측상단/좌측하단 분류
+    const collectHeaderCands = (slide_path, xml_doc) => {
             const layoutPhMap = getLayoutPhXfrms(slide_path);
             const cands = [];
 
@@ -1672,7 +1667,18 @@ export async function processPptBatch(pptFile, options) {
                 if (!isHeaderPosition({ y, isTitle, hasPh })) return;
                 cands.push({ text: rawTxt, x, y, isTitle, ref: tNodes });
             });
+            return cands;
+    };
 
+    // 💡 [1.5단계: 상단 목차 넘버링 분석 및 오류 자동 수정]
+    // 표준산출물 검증(넘버링 및 목차 검증)과 같은 규칙 엔진(tocNumberingRules)으로 기대 번호를 계산해 교정
+    if (fix_title_numbering) {
+        const tocSlides = [];
+        const tocDocs = [];
+
+        slideFileList.forEach(slide_path => {
+            const xml_doc = parser.parseFromString(zip.file(slide_path).asText(), 'application/xml');
+            const cands = collectHeaderCands(slide_path, xml_doc);
             tocSlides.push({ slideNum: tocSlides.length + 1, ...classifyHeaderBoxes(cands) });
             tocDocs.push({ slide_path, xml_doc });
         });
@@ -1703,68 +1709,52 @@ export async function processPptBatch(pptFile, options) {
         });
     }
 
-    // 💡 [2단계: 동일 제목 슬라이드 일련번호 자동 추가 및 기존 (k/N) 오표기 재정렬] (선택 시에만 실행)
+    // 💡 [2단계: 동일 목차 슬라이드 연속 페이지 (k/N) 자동 추가 및 기존 오표기 재정렬] (선택 시에만 실행)
+    //  - (k/N)은 좌측하단 현재 목차(x.x 또는 x.x.x) 상자에만 붙임
+    //  - 좌측상단(상위 목차 x. / x.x)·우측(1단계) 상자에 잘못 붙은 (k/N)은 삭제
     if (add_title_page_numbers) {
-        const slide_files = slideFileList;
-            
-        const slide_titles = []; // [{ slidePath, xmlDoc, titleText, baseTitle, titleNodes }]
-        
-        slide_files.forEach(slide_path => {
-            const slide_xml_str = zip.file(slide_path).asText();
-            const xml_doc = parser.parseFromString(slide_xml_str, 'application/xml');
-            
-            // 제목 Shape 추출 (1·1.5단계 보정이 완료된 최신 텍스트 반영)
-            let title_text = "";
+        const slide_titles = []; // [{ slidePath, xmlDoc, titleText, titleNodes }]
+
+        slideFileList.forEach(slide_path => {
+            const xml_doc = parser.parseFromString(zip.file(slide_path).asText(), 'application/xml');
+            // 1·1.5단계 보정이 완료된 최신 텍스트 기준으로 상단 헤더 상자 분류
+            const { right, top, bottom } = classifyHeaderBoxes(collectHeaderCands(slide_path, xml_doc));
+
+            // 좌측상단·우측 상자의 잘못된 (k/N) 표기 삭제
+            let stripped = false;
+            [top, right].forEach(part => {
+                if (!part || !part.page) return;
+                if (spliceRunsText(part.cand.ref, buildFixedText(part, { page: null }))) {
+                    totalTitlePageNumsUpdated++;
+                    stripped = true;
+                }
+            });
+            if (stripped) {
+                zip.file(slide_path, serializer.serializeToString(xml_doc));
+                hasChanges = true;
+            }
+
+            // 연속 페이지 대상: 좌측하단 현재 목차 상자
+            // 번호 목차가 없는 슬라이드는 제목 개체 틀(title/ctrTitle)만 대상으로 함 (이름 기반 상자는 좌측상단 오인 위험으로 제외)
             let title_nodes = [];
-            
-            const shapes = xml_doc.getElementsByTagNameNS('*', 'sp');
-            for (let i = 0; i < shapes.length; i++) {
-                const sp = shapes[i];
-                const c_nv_pr = sp.getElementsByTagNameNS('*', 'cNvPr')[0];
-                const ph = sp.getElementsByTagNameNS('*', 'ph')[0];
-                
-                let is_title_shape = false;
-                if (c_nv_pr) {
-                    const sp_name = (c_nv_pr.getAttribute('name') || '').toLowerCase();
-                    if (sp_name.includes('title') || sp_name.includes('header') || sp_name.includes('제목') || sp_name.includes('헤더')) {
-                        is_title_shape = true;
-                    }
-                }
-                if (ph) {
-                    const ph_type = ph.getAttribute('type');
-                    if (ph_type === 'title' || ph_type === 'ctrTitle' || ph_type === 'subTitle') {
-                        is_title_shape = true;
-                    }
-                }
-                
-                if (is_title_shape) {
+            if (bottom) {
+                title_nodes = bottom.cand.ref;
+            } else if (!top && !right) {
+                const shapes = Array.from(xml_doc.getElementsByTagNameNS('*', 'sp'));
+                for (const sp of shapes) {
+                    const ph = sp.getElementsByTagNameNS('*', 'ph')[0];
+                    const ph_type = ph ? ph.getAttribute('type') : '';
+                    if (ph_type !== 'title' && ph_type !== 'ctrTitle') continue;
                     const tx_body = sp.getElementsByTagNameNS('*', 'txBody')[0];
-                    if (tx_body) {
-                        const t_elements = tx_body.getElementsByTagNameNS('*', 't');
-                        if (t_elements.length > 0) {
-                            const nodes_arr = Array.from(t_elements);
-                            const text_content = nodes_arr.map(n => n.textContent || '').join('').trim();
-                            if (text_content) {
-                                title_text = text_content;
-                                title_nodes = nodes_arr;
-                                break;
-                            }
-                        }
-                    }
+                    if (!tx_body) continue;
+                    const nodes_arr = Array.from(tx_body.getElementsByTagNameNS('*', 't'));
+                    if (nodes_arr.map(n => n.textContent || '').join('').trim()) { title_nodes = nodes_arr; break; }
                 }
             }
-            
-            // 기존에 붙어있던 (k/N) 일련번호 제거한 순수 기본 제목 추출
-            const baseTitle = title_text.replace(/\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/, '').trim();
-            slide_titles.push({
-                slidePath: slide_path,
-                xmlDoc: xml_doc,
-                titleText: title_text,
-                baseTitle: baseTitle,
-                titleNodes: title_nodes
-            });
+            const title_text = title_nodes.map(n => n.textContent || '').join('').trim();
+            slide_titles.push({ slidePath: slide_path, xmlDoc: xml_doc, titleText: title_text, titleNodes: title_nodes });
         });
-        
+
         // 연속 페이지 (순번/총장수) 계획: 표준산출물 검증(넘버링 및 목차 검증)과 같은 규칙(planRunPages)
         //  - 띄어쓰기·번호 끝 점·전각 괄호 차이 무시, 제목 없는 슬라이드는 건너뜀
         //  - 같은 번호·목차명 구간에 (1/N)…(N/N)이 순서대로 있으면 세부 목차가 달라도 인정

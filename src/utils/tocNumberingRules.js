@@ -71,9 +71,12 @@ export function classifyHeaderBoxes(cands) {
     const left = parsed.filter(p => p !== right && !isRight(p))
         .sort((a, b) => (a.cand.y ?? 0) - (b.cand.y ?? 0));
     if (!left.length) return { right, top: null, bottom: null, hasRoman };
-    // 좌측하단(현재 목차): 제목 개체 틀 우선, 없으면 가장 아래 번호 상자
-    const titleBoxes = left.filter(p => p.cand.isTitle);
-    const bottom = titleBoxes.length ? titleBoxes[titleBoxes.length - 1] : left[left.length - 1];
+    // 좌측하단(현재 목차): 가장 깊은 단계(x.x / x.x.x) 번호 상자. 같은 단계끼리는 제목 개체 틀 우선, 그다음 가장 아래 상자
+    //  (좌측상단 상위 목차 상자가 제목 개체 틀이어도 현재 목차로 오인하지 않도록 단계 깊이를 먼저 비교)
+    const maxDepth = Math.max(...left.map(p => p.nums.length));
+    const deepest = left.filter(p => p.nums.length === maxDepth);
+    const titleBoxes = deepest.filter(p => p.cand.isTitle);
+    const bottom = titleBoxes.length ? titleBoxes[titleBoxes.length - 1] : deepest[deepest.length - 1];
     // 좌측상단(상위 목차): 현재 목차 위쪽에서 한 단계 얕은 번호 상자
     const above = left.filter(p => p !== bottom && (p.cand.y ?? 0) <= (bottom.cand.y ?? 0) && p.nums.length < bottom.nums.length);
     const top = above.find(p => p.nums.length === bottom.nums.length - 1) || above[above.length - 1] || null;
