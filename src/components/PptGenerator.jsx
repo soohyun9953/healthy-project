@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { Presentation, X, Info, FileDown } from 'lucide-react';
-import HwpxConverter from './HwpxConverter.jsx';
-import MdToDocxConverter from './MdToDocxConverter.jsx';
-import PptSplitter from './PptSplitter.jsx';
-import PptAnimationTab from './PptAnimationTab.jsx';
-import PptHwpxFusionTab from './PptHwpxFusionTab.jsx';
-import PptExcelMappingTab from './PptExcelMappingTab.jsx';
-import PptBatchEditTab from './PptBatchEditTab.jsx';
-import PptTocGeneratorTab from './PptTocGeneratorTab.jsx';
-import PptDiagramTab from './PptDiagramTab.jsx';
+const HwpxConverter = lazy(() => import('./HwpxConverter.jsx'));
+const MdToDocxConverter = lazy(() => import('./MdToDocxConverter.jsx'));
+const PptSplitter = lazy(() => import('./PptSplitter.jsx'));
+const PptAnimationTab = lazy(() => import('./PptAnimationTab.jsx'));
+const PptHwpxFusionTab = lazy(() => import('./PptHwpxFusionTab.jsx'));
+const PptExcelMappingTab = lazy(() => import('./PptExcelMappingTab.jsx'));
+const PptBatchEditTab = lazy(() => import('./PptBatchEditTab.jsx'));
+const PptTocGeneratorTab = lazy(() => import('./PptTocGeneratorTab.jsx'));
+const PptDiagramTab = lazy(() => import('./PptDiagramTab.jsx'));
 
 export default function PptGenerator({ apiKey }) {
     const [activeTab, setActiveTab] = useState('batch_edit'); // 'batch_edit' as default
@@ -192,6 +192,7 @@ export default function PptGenerator({ apiKey }) {
                 )}
 
                 {/* 탭 컨텐츠 */}
+                <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '13.5px' }}>도구를 불러오는 중...</div>}>
                 {activeTab === 'excel_mapping' ? (
                     <PptExcelMappingTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'batch_edit' ? (
@@ -250,6 +251,7 @@ export default function PptGenerator({ apiKey }) {
                         </p>
                     </div>
                 ) : null}
+                </Suspense>
             </div>
         </div>
     );

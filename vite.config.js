@@ -324,4 +324,21 @@ export default defineConfig({
     }
   ],
   base: './',
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('pdfjs-dist')) return 'vendor-pdfjs';
+          if (id.includes('mermaid') || id.includes('cytoscape') || id.includes('katex') || id.includes('d3-')) return 'vendor-mermaid';
+          if (id.includes('exceljs')) return 'vendor-exceljs';
+          if (id.includes('pptxgenjs')) return 'vendor-pptxgen';
+          if (id.includes('docx')) return 'vendor-docx';
+          if (id.includes('xlsx')) return 'vendor-xlsx';
+          if (id.includes('jszip') || id.includes('pizzip')) return 'vendor-zip';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+        },
+      },
+    },
+  },
 })

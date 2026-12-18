@@ -3,7 +3,7 @@ import Docxtemplater from 'docxtemplater';
 import { saveAs } from 'file-saver';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
-import { classifyHeaderBoxes, analyzeTocNumbering, buildFixedText, isHeaderPosition, titlePageKeys, planRunPages } from './tocNumberingRules';
+import { classifyHeaderBoxes, analyzeTocNumbering, buildFixedText, isHeaderPosition, titlePageKeys, planRunPages } from './tocNumberingRules.js';
 
 /**
  * 산출물 출력 파일명 생성:

@@ -1,21 +1,21 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import DocumentValidator from './components/DocumentValidator';
-import TypoValidator from './components/TypoValidator';
-import LawConsultant from './components/LawConsultant';
-import ErdGenerator from './components/ErdGenerator';
-import ReferenceLibrary from './components/ReferenceLibrary';
-import PptGenerator from './components/PptGenerator';
-import MeetingMinutes from './components/MeetingMinutes';
-import AiPptDesigner from './components/AiPptDesigner';
-import RagKnowledgeBase from './components/RagKnowledgeBase';
-import IsmpDaDashboard from './components/IsmpDaDashboard';
-import PptValidator from './components/PptValidator';
-import SSOTValidatorView from './components/SSOTValidatorView';
-import UniformDocGeneratorView from './components/UniformDocGeneratorView';
-import InterviewCascadeView from './components/InterviewCascadeView';
-import BatchAutomationView from './components/BatchAutomationView';
-import PptxMasterInspectorView from './components/PptxMasterInspectorView';
-import G2bSearch from './components/G2bSearch';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+const DocumentValidator = lazy(() => import('./components/DocumentValidator'));
+const TypoValidator = lazy(() => import('./components/TypoValidator'));
+const LawConsultant = lazy(() => import('./components/LawConsultant'));
+const ErdGenerator = lazy(() => import('./components/ErdGenerator'));
+const ReferenceLibrary = lazy(() => import('./components/ReferenceLibrary'));
+const PptGenerator = lazy(() => import('./components/PptGenerator'));
+const MeetingMinutes = lazy(() => import('./components/MeetingMinutes'));
+const AiPptDesigner = lazy(() => import('./components/AiPptDesigner'));
+const RagKnowledgeBase = lazy(() => import('./components/RagKnowledgeBase'));
+const IsmpDaDashboard = lazy(() => import('./components/IsmpDaDashboard'));
+const PptValidator = lazy(() => import('./components/PptValidator'));
+const SSOTValidatorView = lazy(() => import('./components/SSOTValidatorView'));
+const UniformDocGeneratorView = lazy(() => import('./components/UniformDocGeneratorView'));
+const InterviewCascadeView = lazy(() => import('./components/InterviewCascadeView'));
+const BatchAutomationView = lazy(() => import('./components/BatchAutomationView'));
+const PptxMasterInspectorView = lazy(() => import('./components/PptxMasterInspectorView'));
+const G2bSearch = lazy(() => import('./components/G2bSearch'));
 import { get_random_quote } from './data/projectQuotes';
 import { 
   Shield, 
@@ -968,6 +968,7 @@ function App() {
           )}
 
           <ErrorBoundary>
+            <Suspense fallback={<div style={{ padding: '48px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '14px' }}>화면을 불러오는 중...</div>}>
             {activeTab === 'main' && <DocumentValidator apiKey={apiKey} />}
             {activeTab === 'ismpda' && <IsmpDaDashboard />}
             {activeTab === 'typo' && <TypoValidator apiKey={apiKey} />}
@@ -986,6 +987,7 @@ function App() {
             {activeTab === 'meeting' && <MeetingMinutes apiKey={apiKey} />}
             {activeTab === 'library' && <ReferenceLibrary />}
             {activeTab === 'rag' && <RagKnowledgeBase apiKey={apiKey} />}
+            </Suspense>
           </ErrorBoundary>
         </div>
       </main>

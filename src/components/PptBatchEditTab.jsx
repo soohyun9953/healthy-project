@@ -3,6 +3,7 @@ import { Presentation, Upload, X, Settings, CheckCircle2, Loader2, Sparkles, Inf
 import { processPptBatch, mergeMultiplePptx, buildNextVersionFileName } from '../utils/pptExporter';
 import { COMPRESS_PRESETS, compressPptxImages, formatBytes } from '../utils/pptImageCompressor';
 import JSZip from 'jszip';
+import { saveAs } from 'file-saver';
 
 // 자연어(숫자 포함) 파일명 정렬 헬퍼 함수 (예: IV.4.1 -> IV.4.2 -> IV.4.10)
 const sortFilesNaturally = (files, ascending = true) => {
@@ -271,7 +272,6 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
                     // 저장 위치 선택 취소 시 → file-saver로 즉시 다운로드 폴백 (오류 없이 브라우저 기본 다운로드)
                     console.info('showSaveFilePicker 취소됨, file-saver 직접 다운로드로 폴백합니다.');
                     try {
-                        const { saveAs } = await import('file-saver');
                         saveAs(blob, suggestedName);
                         return { saved: true, aborted: false, usedFallback: true, error: null };
                     } catch (fallbackErr2) {
@@ -285,7 +285,6 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
         }
 
         try {
-            const { saveAs } = await import('file-saver');
             saveAs(blob, suggestedName);
             return { saved: true, aborted: false, usedFallback: true, error: null };
         } catch (fallbackErr) {
