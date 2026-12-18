@@ -2,32 +2,34 @@
  * geminiModels.js
  * Gemini API 모델 목록 및 공통 자동 폴백 호출 모듈
  *
- * - 1순위(FALLBACK_MODELS[0]): models/gemini-3.5-flash-lite (초고속·minimal thinking 기본, 기존 2.5-flash 자동우회 대상)
- * - 2순위: models/gemini-2.5-flash-lite (초고속 경량 안전망)
- * - 3순위: models/gemini-3.6-flash (안정 고속 표준)
- * - 4순위: models/gemini-3.8-flash (고성능 추론 표준)
- * - 5순위: models/gemini-4-hydrogen (최신 4세대 고속)
+ * - 1순위(FALLBACK_MODELS[0]): models/gemini-4-hydrogen (4세대 최신 주력, 무료/유료 지원, 3.8-flash 후속)
+ * - 2순위: models/gemini-3.8-flash (3세대 최상위 고속/추론)
+ * - 3순위: models/gemini-3.6-flash (3세대 균형 고속)
+ * - 4순위: models/gemini-3.5-flash-lite (3세대 초경량·초고속)
+ * - 5순위: models/gemini-2.5-flash-lite (레거시 경량 안전망, 종료일 미정)
  *
- * 종료된 모델(gemini-1.5-*, gemini-2.0-*) 및 Deprecated 모델(gemini-2.5-flash)은 제외.
- * (최종 업데이트: 2026-12-04)
+ * 종료/우회 모델(gemini-1.5-*, gemini-2.0-*, gemini-2.5-flash, gemini-2.5-pro, gemini-4-argon) 제외.
+ * gemini-4-neon / gemini-4-carbon은 유료 티어 전용이므로 수동 선택 목록(SELECTABLE_GEMINI_MODELS)에만 제공.
+ * (최종 업데이트: 2026-12-18)
  */
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 
 export const FALLBACK_MODELS = [
+    "models/gemini-4-hydrogen",
+    "models/gemini-3.8-flash",
+    "models/gemini-3.6-flash",
     "models/gemini-3.5-flash-lite",
     "models/gemini-2.5-flash-lite",
-    "models/gemini-3.6-flash",
-    "models/gemini-3.8-flash",
-    "models/gemini-4-hydrogen",
 ];
 
 export const SELECTABLE_GEMINI_MODELS = [
-    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (권장 · 최고 속도)" },
-    { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (균형 · 고속)" },
-    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (고성능 · 심층)" },
-    { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (4세대 · 고속)" },
-    { id: "gemini-4-neon", label: "Gemini 4 Neon (4세대 · 정밀 추론)" },
+    { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (권장 · 4세대 최신 주력)" },
+    { id: "gemini-4-neon", label: "Gemini 4 Neon (4세대 · 정밀 추론 · 유료 전용)" },
+    { id: "gemini-4-carbon", label: "Gemini 4 Carbon (4세대 · 최상위 플래그십 · 유료 전용)" },
+    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (3세대 · 고성능 고속)" },
+    { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (3세대 · 균형 고속)" },
+    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (3세대 · 초경량 초고속)" },
     { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (레거시 경량)" },
 ];
 

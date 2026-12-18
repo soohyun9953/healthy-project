@@ -1,4 +1,4 @@
-import { FALLBACK_MODELS, postGeminiGenerateContent } from './utils/geminiModels.js';
+import { FALLBACK_MODELS, buildModelFallbackChain, postGeminiGenerateContent } from './utils/geminiModels.js';
 import { extract_dictionary_typos, TYPO_DICTIONARY } from './utils/typoDictionary.js';
 
 const sleep_delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -452,20 +452,17 @@ ${ragContext ? `\n${ragContext}` : ''}
 
     try {
 
-        let initialModel = selectedModel && selectedModel !== 'auto' ? selectedModel : FALLBACK_MODELS[0];
-        if (!initialModel.startsWith('models/')) initialModel = `models/${initialModel}`;
-        
-        let currentModelIndex = FALLBACK_MODELS.indexOf(initialModel);
-        if (currentModelIndex === -1) currentModelIndex = 0;
+        const modelChain = buildModelFallbackChain(selectedModel);
+        let currentModelIndex = 0;
 
-        const fetchWithRetry = async (maxModelRetries = FALLBACK_MODELS.length) => {
+        const fetchWithRetry = async (maxModelRetries = modelChain.length) => {
             let modelRetries = 0;
             const error_log = []; // 각 시도별 실패 원인 수집
             
             while (modelRetries < maxModelRetries) {
                 const activeKey = keys[currentKeyIndex];
                 const keyLabel = `키${currentKeyIndex + 1}(${activeKey.substring(0, 8)}...)`;
-                const modelId = FALLBACK_MODELS[currentModelIndex];
+                const modelId = modelChain[currentModelIndex];
                 const modelLabel = modelId.split('/').pop();
 
                 if (onProgress) {
@@ -487,7 +484,7 @@ ${ragContext ? `\n${ragContext}` : ''}
                     modelRetries++;
                     if (modelRetries < maxModelRetries) {
                         currentKeyIndex = 0;
-                        currentModelIndex = (currentModelIndex + 1) % FALLBACK_MODELS.length;
+                        currentModelIndex = (currentModelIndex + 1) % modelChain.length;
                         await sleep_delay(5000);
                         continue;
                     }
@@ -527,7 +524,7 @@ ${ragContext ? `\n${ragContext}` : ''}
                     modelRetries++;
                     if (modelRetries < maxModelRetries) {
                         currentKeyIndex = 0;
-                        currentModelIndex = (currentModelIndex + 1) % FALLBACK_MODELS.length;
+                        currentModelIndex = (currentModelIndex + 1) % modelChain.length;
                         await sleep_delay(5000);
                         continue;
                     }
