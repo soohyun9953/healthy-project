@@ -3,7 +3,6 @@ import { Presentation, X, Info, FileDown } from 'lucide-react';
 import HwpxConverter from './HwpxConverter.jsx';
 import MdToDocxConverter from './MdToDocxConverter.jsx';
 import PptSplitter from './PptSplitter.jsx';
-import PptPdfConvertTab from './PptPdfConvertTab.jsx';
 import PptAnimationTab from './PptAnimationTab.jsx';
 import PptHwpxFusionTab from './PptHwpxFusionTab.jsx';
 import PptExcelMappingTab from './PptExcelMappingTab.jsx';
@@ -165,20 +164,6 @@ export default function PptGenerator({ apiKey }) {
                         MD ➔ Word 변환
                     </button>
                     <button 
-                        id="tab-pdf-convert"
-                        onClick={() => { setActiveTab('pdf_convert'); setErrorMsg(null); setSuccessMsg(null); }}
-                        className="interactive"
-                        style={{
-                            padding: '10px 20px', borderRadius: '8px', cursor: 'pointer',
-                            background: activeTab === 'pdf_convert' ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
-                            border: '1px solid ' + (activeTab === 'pdf_convert' ? 'var(--success-color)' : 'transparent'),
-                            color: activeTab === 'pdf_convert' ? 'var(--success-color)' : 'var(--text-secondary)',
-                            fontWeight: 600, fontSize: '14px', transition: 'all 0.2s'
-                        }}
-                    >
-                        PPT ➜ PDF 변환
-                    </button>
-                    <button 
                         id="tab-pdf-to-ppt"
                         onClick={() => { setActiveTab('pdf_to_ppt'); setErrorMsg(null); setSuccessMsg(null); }}
                         className="interactive"
@@ -215,8 +200,6 @@ export default function PptGenerator({ apiKey }) {
                     <PptAnimationTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'pptx_hwpx_fusion' ? (
                     <PptHwpxFusionTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
-                ) : activeTab === 'pdf_convert' ? (
-                    <PptPdfConvertTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'ppt_toc' ? (
                     <PptTocGeneratorTab setErrorMsg={setErrorMsg} setSuccessMsg={setSuccessMsg} />
                 ) : activeTab === 'ppt_diagram' ? (

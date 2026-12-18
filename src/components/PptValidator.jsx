@@ -2936,7 +2936,7 @@ export default function PptValidator({ apiKey }) {
                                     fontSize: '10px', userSelect: 'all',
                                     color: '#fbbf24', wordBreak: 'break-all'
                                   }}>
-                                    C:\Users\JEJU_MEC_3\Desktop\AI Coding\spell-check-server
+                                    &lt;설치 폴더&gt;\spell-check-server
                                   </code>
                                   <div>② <strong>서버실행.bat</strong> 파일을 더블클릭하세요</div>
                                   <div>③ 서버 시작 후 [상태 확인] 버튼을 다시 눌러주세요</div>

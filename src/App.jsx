@@ -59,7 +59,7 @@ import {
 } from 'lucide-react';
 
 const APP_VERSION = 'v2.33.5';
-const APP_LAST_UPDATE = '2026.12.14';
+const APP_LAST_UPDATE = '2026.12.18';
 
 const safeParseJson = (raw, fallback = {}) => {
   try {

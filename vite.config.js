@@ -21,11 +21,11 @@ export default defineConfig({
             const path = await import('path');
             
             // 다중 기기(집/사무실 노트북) 호환 가능한 동적 스크립트 경로 탐색
+            const userHome = process.env.USERPROFILE || process.env.HOME;
             const possiblePaths = [
               path.join(process.cwd(), 'scripts', 'extract_rag.py'),
               path.join(process.cwd(), 'public', 'extract_rag.py'),
-              path.join(process.env.USERPROFILE || 'C:\\Users\\Default', '.gemini', 'ISMP2', 'extract_rag.py'),
-              'C:\\Users\\KITC\\.gemini\\ISMP2\\extract_rag.py'
+              ...(userHome ? [path.join(userHome, '.gemini', 'ISMP2', 'extract_rag.py')] : [])
             ];
 
             const scriptPath = possiblePaths.find(p => fs.existsSync(p)) || possiblePaths[0];
