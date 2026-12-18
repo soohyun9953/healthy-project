@@ -33,10 +33,40 @@ export const SELECTABLE_GEMINI_MODELS = [
     { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (레거시 경량)" },
 ];
 
+export const PREFERRED_MODEL_STORAGE_KEY = "gemini_preferred_model";
+
+export function getPreferredGeminiModel() {
+    if (typeof window === "undefined" || typeof localStorage === "undefined") {
+        return DEFAULT_GEMINI_MODEL;
+    }
+    try {
+        const saved = String(localStorage.getItem(PREFERRED_MODEL_STORAGE_KEY) || "").trim();
+        if (!saved || saved === "auto") return DEFAULT_GEMINI_MODEL;
+        return saved.replace(/^models\//, "");
+    } catch {
+        return DEFAULT_GEMINI_MODEL;
+    }
+}
+
+export function setPreferredGeminiModel(modelId) {
+    if (typeof window === "undefined" || typeof localStorage === "undefined") return;
+    try {
+        const raw = String(modelId || "auto").trim();
+        if (!raw || raw === "auto") {
+            localStorage.removeItem(PREFERRED_MODEL_STORAGE_KEY);
+        } else {
+            localStorage.setItem(PREFERRED_MODEL_STORAGE_KEY, raw.replace(/^models\//, ""));
+        }
+        window.dispatchEvent(new CustomEvent("gemini_model_changed"));
+    } catch {
+        // 스토리지 비활성 환경 무시
+    }
+}
+
 export function normalizeGeminiModelId(modelId) {
-    const raw = String(modelId || DEFAULT_GEMINI_MODEL).trim();
-    if (!raw || raw === "auto") return FALLBACK_MODELS[0];
-    return raw.startsWith("models/") ? raw : `models/${raw}`;
+    const raw = String(modelId || "").trim();
+    const resolved = !raw || raw === "auto" ? getPreferredGeminiModel() : raw;
+    return resolved.startsWith("models/") ? resolved : `models/${resolved}`;
 }
 
 /**
@@ -130,7 +160,7 @@ export async function postGeminiGenerateContent({ apiKey, modelId, body, timeout
  */
 export async function callGeminiWithFallback({
     apiKey,
-    modelId = DEFAULT_GEMINI_MODEL,
+    modelId,
     contents,
     generationConfig = { temperature: 0.1 },
     systemInstruction,

@@ -39,7 +39,7 @@ export async function callGeminiWithFallback(keys, contents, {
     thinkingLevel = null,
     startKeyIndex = 0,
 } = {}) {
-    const MODELS = preferredModel ? buildModelFallbackChain(preferredModel) : FALLBACK_MODELS;
+    const MODELS = buildModelFallbackChain(preferredModel);
     let currentKeyIndex = keys.length > 0 ? (startKeyIndex % keys.length) : 0;
     let triedKeysForCurrentModel = 0;
     let currentModelIndex = 0;

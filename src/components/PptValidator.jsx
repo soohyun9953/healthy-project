@@ -427,7 +427,7 @@ ${document_content}`;
 
   const { data: res_json } = await callGeminiWithFallback({
     apiKey: api_key,
-    modelId: DEFAULT_GEMINI_MODEL,
+    modelId: 'auto',
     contents: [{ role: "user", parts: [{ text: prompt }] }],
     generationConfig: {
       responseMimeType: 'application/json'

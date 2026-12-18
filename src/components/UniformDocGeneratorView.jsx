@@ -445,7 +445,7 @@ export default function UniformDocGeneratorView({ apiKey }) {
 
             const { data: resData } = await callGeminiWithFallback({
                 apiKey,
-                modelId: DEFAULT_GEMINI_MODEL,
+                modelId: 'auto',
                 contents: [{ role: 'user', parts: [{ text: prompt }] }],
                 generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
             });

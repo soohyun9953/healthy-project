@@ -100,7 +100,7 @@ export default function BatchAutomationView({ apiKey }) {
         runnerRef.current = new BatchQueueRunner({
             concurrency,
             apiKey: hasValidKey ? apiKey : '',
-            modelId: DEFAULT_GEMINI_MODEL,
+            modelId: 'auto',
             masterData,
             useAiCheck,
             useRagContext,

@@ -17,6 +17,13 @@ const BatchAutomationView = lazy(() => import('./components/BatchAutomationView'
 const PptxMasterInspectorView = lazy(() => import('./components/PptxMasterInspectorView'));
 const G2bSearch = lazy(() => import('./components/G2bSearch'));
 import { get_random_quote } from './data/projectQuotes';
+import {
+  DEFAULT_GEMINI_MODEL,
+  FALLBACK_MODELS,
+  PREFERRED_MODEL_STORAGE_KEY,
+  SELECTABLE_GEMINI_MODELS,
+  setPreferredGeminiModel,
+} from './utils/geminiModels';
 import { 
   Shield, 
   FileCheck2,
@@ -357,6 +364,7 @@ function App() {
   // 로컬 스토리지 보존용 원본 문자열 (빈값 제외)
   const raw_api_key_str = apiKeys.filter(k => k.trim() !== '').join(',');
   const [modelUsage, setModelUsage] = useState(() => safeParseJson(localStorage.getItem('gemini_model_usage'), {}));
+  const [preferredModel, setPreferredModel] = useState(() => localStorage.getItem(PREFERRED_MODEL_STORAGE_KEY) || 'auto');
   const [showSettings, setShowSettings] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('sidebar_collapsed') === 'true');
@@ -866,6 +874,40 @@ function App() {
                   <p className="helper-text" style={{ marginTop: '6px' }}>할당량 초과 시 자동으로 다음 키 및 대체 Gemini 모델로 전환됩니다.</p>
                 </div>
 
+                <div className="setting-group">
+                  <label htmlFor="preferred-gemini-model">
+                    <Sparkles size={14} /> 기본 호출 모델
+                  </label>
+                  <select
+                    id="preferred-gemini-model"
+                    value={preferredModel}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setPreferredModel(next);
+                      setPreferredGeminiModel(next);
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--panel-border)',
+                      background: isLightMode ? '#ffffff' : 'rgba(15, 23, 42, 0.7)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12.5px',
+                      outline: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <option value="auto">자동 (최신 순 · {DEFAULT_GEMINI_MODEL})</option>
+                    {SELECTABLE_GEMINI_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                  <p className="helper-text" style={{ marginTop: '6px' }}>
+                    선택한 모델을 1순위로 호출하며, 실패 시 {FALLBACK_MODELS.map(m => m.replace('models/', '')).join(' → ')} 순으로 자동 전환됩니다.
+                  </p>
+                </div>
+
                 <div className="setting-group usage-section">
                   <label>
                     <BarChart3 size={14} /> 모델별 누적 사용량
@@ -874,7 +916,9 @@ function App() {
                     {Object.keys(modelUsage).length === 0 ? (
                         <div className="no-usage">사용 기록이 없습니다.</div>
                     ) : (
-                        Object.entries(modelUsage).map(([model, count]) => (
+                        Object.entries(modelUsage)
+                          .sort(([, a], [, b]) => Number(b) - Number(a))
+                          .map(([model, count]) => (
                             <div key={model} className="usage-item">
                                 <span className="model-name">{model.split('/').pop()}</span>
                                 <span className="use-count">{count}회</span>

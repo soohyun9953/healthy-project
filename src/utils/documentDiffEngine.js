@@ -556,7 +556,7 @@ ${sampleChanges}
     try {
         const { data } = await callGeminiWithFallback({
             apiKey,
-            modelId: DEFAULT_GEMINI_MODEL,
+            modelId: 'auto',
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }
         });

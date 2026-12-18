@@ -156,7 +156,7 @@ export default function InterviewCascadeView({ apiKey }) {
             const result = await runInterviewCascadePipeline({
                 interviewFiles,
                 apiKey,
-                modelId: DEFAULT_GEMINI_MODEL,
+                modelId: 'auto',
                 onProgress: (p) => setProgress(p)
             });
 
