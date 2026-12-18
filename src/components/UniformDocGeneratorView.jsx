@@ -42,7 +42,7 @@ import {
 import { localDateStr } from '../utils/localTime';
 
 // ── 공공의료/ISP 표준 8대 핵심 목차 기본 프리셋 ────────────────────
-export const DEFAULT_TOC_SLIDES = [
+const DEFAULT_TOC_SLIDES = [
     {
         id: 'slide-1',
         chapter: 'Ⅰ. 사업 개요',
@@ -244,7 +244,7 @@ export default function UniformDocGeneratorView({ apiKey }) {
         try {
             const raw = localStorage.getItem('healthy_project_toc_slides_v1');
             if (raw) return JSON.parse(raw);
-        } catch (_) {}
+        } catch { /* ignore */ }
         return DEFAULT_TOC_SLIDES;
     });
 
@@ -264,7 +264,7 @@ export default function UniformDocGeneratorView({ apiKey }) {
     useEffect(() => {
         try {
             localStorage.setItem('healthy_project_toc_slides_v1', JSON.stringify(slides));
-        } catch (_) {}
+        } catch { /* ignore */ }
     }, [slides]);
 
     // 현재 선택된 슬라이드 객체

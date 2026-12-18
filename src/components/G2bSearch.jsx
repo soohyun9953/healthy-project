@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
     Search, Building2, Calendar, ExternalLink, 
     FileSpreadsheet, Filter, Tag, Sparkles, Key, Globe, Loader2, AlertTriangle, ShieldCheck, Clock
@@ -83,7 +83,7 @@ export default function G2bSearch() {
         setDataGovApiKey(clean_key);
         try {
             localStorage.setItem('data_gov_api_key', clean_key);
-        } catch (e) {}
+        } catch { /* ignore */ }
     };
 
     // 🌐 스마트 XML/JSON 파서 헬퍼
@@ -109,7 +109,7 @@ export default function G2bSearch() {
             if (Array.isArray(raw_items)) {
                 items = raw_items;
             }
-        } catch (json_err) {
+        } catch {
             try {
                 const parser = new DOMParser();
                 const xml_doc = parser.parseFromString(text_data, "text/xml");
@@ -284,9 +284,9 @@ export default function G2bSearch() {
                 // 키워드 및 실수요기관 필터링
                 if (target_keywords.length > 0) {
                     formatted_list = formatted_list.filter(item => {
-                        const target_text = `${item.title} ${item.category} ${item.agency} ${item.description}`.toLowerCase().replace(/[\s\(\)\[\]\/]/g, '');
+                        const target_text = `${item.title} ${item.category} ${item.agency} ${item.description}`.toLowerCase().replace(/[\s()[\]/]/g, '');
                         return target_keywords.some(k => {
-                            const clean_k = k.replace(/[\s\(\)\[\]\/]/g, '');
+                            const clean_k = k.replace(/[\s()[\]/]/g, '');
                             return target_text.includes(clean_k);
                         });
                     });

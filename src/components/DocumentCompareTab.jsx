@@ -20,7 +20,7 @@ import {
   FileCode,
   Info
 } from 'lucide-react';
-import { extractStructuredFileContent, getFileExtension, ALL_ACCEPT } from '../utils/fileExtractor';
+import { extractStructuredFileContent, ALL_ACCEPT } from '../utils/fileExtractor';
 import { compareDocuments, exportDiffToExcel, generateAiDiffSummary } from '../utils/documentDiffEngine';
 
 /** 파일 형식에 맞는 아이콘 반환 */
@@ -53,7 +53,6 @@ export default function DocumentCompareTab({ apiKey }) {
   // 결과 필터링 및 검색 상태
   const [filterType, setFilterType] = useState('all'); // 'all' | 'modified' | 'added' | 'deleted'
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState('table'); // 'table' | 'cards'
 
   const inputRefA = useRef(null);
   const inputRefB = useRef(null);

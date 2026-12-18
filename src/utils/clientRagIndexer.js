@@ -294,7 +294,7 @@ export async function searchRagHybrid(query, { topK = 5, docFilter = null } = {}
             req.onsuccess = () => resolve(req.result || []);
             req.onerror = () => resolve([]);
         });
-    } catch (_) {}
+    } catch { /* ignore */ }
 
     // 2) 사전 적재된 rag_data.json 청크 로드
     const preloadedChunks = await loadPreloadedRagChunks();

@@ -1,23 +1,5 @@
-import { FALLBACK_MODELS } from './utils/geminiModels.js';
-import { extract_dictionary_typos, generate_conjugation_rules, TYPO_DICTIONARY } from './utils/typoDictionary.js';
-
-async function fetch_with_timeout(resource, options = {}) {
-    const { timeout = 60000 } = options;
-    const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), timeout);
-    
-    try {
-        const response = await fetch(resource, {
-            ...options,
-            signal: controller.signal
-        });
-        clearTimeout(id);
-        return response;
-    } catch (error) {
-        clearTimeout(id);
-        throw error;
-    }
-}
+import { FALLBACK_MODELS, postGeminiGenerateContent } from './utils/geminiModels.js';
+import { extract_dictionary_typos, TYPO_DICTIONARY } from './utils/typoDictionary.js';
 
 const sleep_delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -26,27 +8,14 @@ const sleep_delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 // 2차: 프록시가 배포되지 않은 환경(로컬 vite dev 등)에서는 x-goog-api-key 헤더 기반 직접 호출로 폴백.
 // 어느 경로든 키를 URL 쿼리스트링에 싣지 않는다.
 async function call_gemini_generate(modelId, activeKey, userInput, timeout = 60000, temperature = 0.1) {
-    const contents = [{ role: "user", parts: [{ text: userInput }] }];
-    const generationConfig = { temperature };
-
-    try {
-        const proxyRes = await fetch_with_timeout('/api/gemini-proxy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ apiKey: activeKey, modelId, contents, generationConfig }),
-            timeout
-        });
-        if (proxyRes.status !== 404) return proxyRes;
-    } catch (_proxyErr) {
-        // 프록시 미배포/네트워크 오류 시 아래 직접 호출로 폴백
-    }
-
-    const directUrl = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`;
-    return fetch_with_timeout(directUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
-        body: JSON.stringify({ contents, generationConfig }),
-        timeout
+    return postGeminiGenerateContent({
+        apiKey: activeKey,
+        modelId,
+        body: {
+            contents: [{ role: "user", parts: [{ text: userInput }] }],
+            generationConfig: { temperature },
+        },
+        timeoutMs: timeout,
     });
 }
 
@@ -83,32 +52,6 @@ function split_text_into_chunks(text, max_chunk_size = 15000) {
 
 
 
-function splitTextAtNewline(text) {
-    if (!text || text.length <= 1) return [text, ""];
-    const mid = Math.floor(text.length / 2);
-    
-    let nextNL = text.indexOf('\n', mid);
-    let prevNL = text.lastIndexOf('\n', mid);
-    
-    let splitIndex = -1;
-    if (nextNL !== -1 && prevNL !== -1) {
-        if ((nextNL - mid) < (mid - prevNL)) {
-            splitIndex = nextNL;
-        } else {
-            splitIndex = prevNL;
-        }
-    } else if (nextNL !== -1) {
-        splitIndex = nextNL;
-    } else if (prevNL !== -1) {
-        splitIndex = prevNL;
-    } else {
-        splitIndex = mid;
-    }
-
-    const part1 = String(text || "").substring(0, splitIndex).trim();
-    const part2 = String(text || "").substring(splitIndex).trim();
-    return [part1, part2];
-}
 
 function merge_multiple_results(results_array, is_typo_mode) {
     if (!results_array || results_array.length === 0) return null;
@@ -246,178 +189,6 @@ function extract_static_contextual_typos(text) {
         }
     }
     return static_typos;
-}
-
-// Ollama / OmniRoute 파서 및 정규화 로직 (정교한 파싱 및 4차 regex 안전망 포함)
-function parse_and_normalize_response(text, raw_artifact_text = '') {
-            if (!text && !raw_artifact_text) return null;
-            let clean = (text || '').trim();
-            let parsed = null;
-
-            // 1. ```json ... ``` 및 마크다운 코드블록 제거
-            if (clean.includes('```')) {
-                const match = clean.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-                if (match && match[1]) clean = match[1].trim();
-            }
-
-            // 2. JSON.parse 시도 및 복구 (Trailing comma, 제어문자 처리)
-            try {
-                parsed = JSON.parse(clean);
-            } catch (e1) {
-                const start = clean.indexOf('{');
-                const end = clean.lastIndexOf('}');
-                if (start !== -1 && end !== -1 && end > start) {
-                    const sub = clean.substring(start, end + 1);
-                    try {
-                        parsed = JSON.parse(sub);
-                    } catch (e2) {
-                        try {
-                            const repaired = sub
-                                .replace(/,\s*([\}\]])/g, '$1')
-                                .replace(/[\u0000-\u001F\u007F-\u009F]/g, '');
-                            parsed = JSON.parse(repaired);
-                        } catch (e3) {}
-                    }
-                }
-            }
-
-            // 3. 4차 안전망: parsed가 없거나 typos가 비어있을 때 정규표현식으로 typos 배열 직접 구출
-            let extracted_typos_from_regex = [];
-            if (!parsed || typeof parsed !== 'object' || (!parsed.typos && !parsed.corrections && !parsed.errors)) {
-                try {
-                    const regex = /\{\s*"(?:page|location|position)"\s*:\s*"([^"]*)"\s*,\s*"(?:originalText|original|errorText|before|wrong)"\s*:\s*"([^"]+)"\s*,\s*"(?:correction|correct|after|suggestion|right)"\s*:\s*"([^"]+)"/gi;
-                    let m;
-                    while ((m = regex.exec(text)) !== null) {
-                        if (m[2] && m[3] && m[2] !== m[3]) {
-                            extracted_typos_from_regex.push({
-                                page: m[1] || '1페이지',
-                                originalText: m[2],
-                                correction: m[3],
-                                errorType: '[표현 품질] 띄어쓰기 및 맞춤법 교정'
-                            });
-                        }
-                    }
-                } catch (_) {}
-            }
-
-            if (!parsed || typeof parsed !== 'object') {
-                parsed = { summary: text };
-            }
-
-            const score = typeof parsed.score === 'number' && !isNaN(parsed.score)
-                ? parsed.score
-                : (typeof parsed.overallScore === 'number' ? parsed.overallScore : 85);
-
-            const deep_extracted_typos = [];
-            const summary_bullets = [];
-
-            const walk_json_tree = (obj, path = '1페이지') => {
-                if (!obj) return;
-                if (typeof obj === 'string') {
-                    if (obj.trim().length > 3) summary_bullets.push(`- [${path}] ${obj.trim().substring(0, 100)}`);
-                    return;
-                }
-                if (Array.isArray(obj)) { obj.forEach(item => walk_json_tree(item, path)); return; }
-                if (typeof obj === 'object') {
-                    const orig = String(obj.originalText || obj.original || obj.errorText || obj.before || '').trim();
-                    const corr = String(obj.correction || obj.correct || obj.suggestion || '').trim();
-                    if (orig && corr && orig !== corr && corr !== '문맥 검토 및 구체적 명세 보완 권고') {
-                        deep_extracted_typos.push({
-                            page: String(obj.page || obj.location || obj.section || path),
-                            originalText: orig,
-                            correction: corr,
-                            errorType: String(obj.errorType || obj.type || obj.reason || '[표현 품질] 교정')
-                        });
-                        return;
-                    }
-                    for (const [key, value] of Object.entries(obj)) {
-                        if (['score', 'summary', 'overview'].includes(key)) continue;
-                        walk_json_tree(value, path === '1페이지' ? key : `${path} > ${key}`);
-                    }
-                }
-            };
-            walk_json_tree(parsed);
-
-            // 정적 검출 엔진 결과 도출
-            const static_typos = extract_static_contextual_typos(raw_artifact_text);
-
-            let raw_typos = parsed.typos || parsed.typo_list || parsed.typos_list || parsed.corrections || parsed.errors || parsed.issues || parsed.items || parsed.typoRows || parsed.typo || [];
-            if (!Array.isArray(raw_typos) && typeof raw_typos === 'object') {
-                raw_typos = Object.values(raw_typos);
-            }
-
-            const direct_typos = (Array.isArray(raw_typos) ? raw_typos : []).map(t => ({
-                page: String(t.page || t.location || t.section || t.path || '1페이지'),
-                originalText: String(t.originalText || t.original || t.errorText || t.before || t.wrong || t.source || '').trim(),
-                correction: String(t.correction || t.correct || t.after || t.suggestion || t.target || '').trim(),
-                errorType: String(t.errorType || t.type || t.reason || t.category || '[표현 품질] 교정')
-            })).filter(t => t.originalText && t.correction && t.originalText !== t.correction && t.correction !== '문맥 검토 및 구체적 명세 보완 권고');
-
-            let combined_typos = [
-                ...static_typos,
-                ...direct_typos,
-                ...deep_extracted_typos,
-                ...extracted_typos_from_regex
-            ];
-
-            // 중복 제거 (originalText 기준)
-            const unique_typos = [];
-            const seen_origs = new Set();
-            for (const item of combined_typos) {
-                const key = item.originalText.replace(/\s+/g, '');
-                if (!seen_origs.has(key)) {
-                    seen_origs.add(key);
-                    unique_typos.push(item);
-                }
-            }
-
-            let summary = '';
-            if (typeof parsed.summary === 'string' && parsed.summary.trim().length > 5 && !parsed.summary.trim().startsWith('{')) {
-                summary = parsed.summary;
-            } else if (unique_typos.length > 0) {
-                summary = `[ISMP 전문 교열 검수 완료] 총 ${unique_typos.length}건의 오탈자 및 문맥상 오기('리스크' → '리스트' 오용 등)가 발견되어 정밀 교정안을 도출했습니다. 아래 표와 엑셀 시트에서 세부 내역을 확인하십시오.`;
-            } else {
-                summary = 'ISMP 전문 산출물 검수 완료: 지적할 결함이 발견되지 않은 정상 문서입니다.';
-            }
-
-            let raw_reqs = parsed.requirementMapping || parsed.rtm || parsed.requirements || parsed.mapping || [];
-            if (!Array.isArray(raw_reqs) && typeof raw_reqs === 'object') raw_reqs = Object.values(raw_reqs);
-
-            const requirementMapping = (Array.isArray(raw_reqs) ? raw_reqs : []).map((r, idx) => ({
-                id: r.id || `REQ-${String(idx + 1).padStart(3, '0')}`,
-                category: String(r.category || '기능'),
-                type: String(r.type || '필수'),
-                levelLabel: String(r.levelLabel || '개별문장'),
-                path: String(r.path || '본문'),
-                requirement: String(r.requirement || r.req || ''),
-                artifactSection: String(r.artifactSection || r.section || '해당 없음'),
-                artifactContent: String(r.artifactContent || r.content || ''),
-                status: String(r.status || '이행(O)'),
-                gap: r.gap || null
-            }));
-
-            const rtm = requirementMapping.map(req => ({
-                type: req.type, requirement: req.requirement, status: req.status,
-                location: req.artifactSection, category: req.category, levelLabel: req.levelLabel
-            }));
-
-            const omissions = requirementMapping
-                .filter(req => req.status !== '이행(O)')
-                .map(req => ({
-                    title: `[ID: ${req.id}] ${String(req.requirement || '').substring(0, 30)}...`,
-                    evidence: req.requirement || '-',
-                    reason: req.gap || '구체적인 수행 방안 보완이 필요합니다.',
-                    recommendation: '실행 계획을 산출물에 추가하십시오.'
-                }));
-
-            const finalResult = { score, summary, requirementMapping, rtm, omissions, typos: unique_typos };
-            // 교정완료본 텍스트 자동 생성
-            if (raw_artifact_text && unique_typos.length > 0) {
-                finalResult.correctedFullText = apply_typos_to_text(raw_artifact_text, unique_typos);
-            } else {
-                finalResult.correctedFullText = raw_artifact_text || '';
-            }
-            return finalResult;
 }
 
 // 텍스트에 교정사항들을 안전하게 치환 반영하는 함수

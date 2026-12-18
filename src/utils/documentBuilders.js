@@ -1,7 +1,6 @@
 import PptxGenJS from 'pptxgenjs';
 import * as docx from 'docx';
 import ExcelJS from 'exceljs';
-import { saveAs } from 'file-saver';
 
 // ── 5대 표준 컨설팅 장표 레이아웃 타입 상수 ──────────────────────────
 export const LAYOUT_TYPES = {
@@ -21,7 +20,7 @@ export const LAYOUT_LABELS = {
 };
 
 // ── 1. PPTX 프레젠테이션 빌더 (PptxGenJS) ──────────────────────────
-export async function buildPptxDeck(slidesData, tokens, options = {}) {
+export async function buildPptxDeck(slidesData, tokens) {
     const pptx = new PptxGenJS();
     const { colors, typography, pageLayout } = tokens;
     const is16x9 = (pageLayout.aspectRatio || '16:9') === '16:9';
@@ -592,13 +591,12 @@ function renderPptxLayoutContent(pptx, slide, layoutType, item, tokens, slideW, 
 }
 
 // ── 2. Word (DOCX) 보고서 빌더 ────────────────────────────────────
-export async function buildDocxDocument(slidesData, tokens, options = {}) {
-    const { colors, typography, pageLayout } = tokens;
+export async function buildDocxDocument(slidesData, tokens) {
+    const { colors, pageLayout } = tokens;
 
     const sections = [];
 
     slidesData.forEach((slideItem, index) => {
-        const pageNum = index + 1;
         const breadcrumbText = [slideItem.chapter, slideItem.section, slideItem.subsection]
             .filter(Boolean)
             .join(' > ') || 'Ⅰ. 현황 분석 및 시사점';
@@ -760,12 +758,12 @@ function renderDocxLayoutChildren(slideItem, tokens) {
 }
 
 // ── 3. Excel (XLSX) 워크북 빌더 (ExcelJS) ─────────────────────────
-export async function buildXlsxWorkbook(slidesData, tokens, options = {}) {
+export async function buildXlsxWorkbook(slidesData, tokens) {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = '건강한 프로젝트 (Uniform Document Generator)';
     workbook.created = new Date();
 
-    const { colors, pageLayout } = tokens;
+    const { colors } = tokens;
 
     // 시트 1: 산출물 목차 및 장표 명세서
     const sheet1 = workbook.addWorksheet('장표_스캐폴딩_목차명세');

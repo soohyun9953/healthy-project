@@ -1,24 +1,6 @@
-import { FALLBACK_MODELS } from './utils/geminiModels.js';
+import { callGeminiWithFallback } from './utils/geminiModels.js';
 
 export async function analyzeERDWithLLM(documentText, apiKey, onProgress, selectedModel = 'auto', previousResult = null, additionalFeedback = null) {
-    const keys = String(apiKey).split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
-    if (keys.length === 0) {
-        throw new Error("유효한 API 키가 제공되지 않았습니다.");
-    }
-
-    let currentKeyIndex = 0;
-
-    // 사용량 기록 유틸리티
-    const recordUsage = (modelName) => {
-        try {
-            const usage = JSON.parse(localStorage.getItem('gemini_model_usage') || '{}');
-            usage[modelName] = (usage[modelName] || 0) + 1;
-            localStorage.setItem('gemini_model_usage', JSON.stringify(usage));
-            window.dispatchEvent(new CustomEvent('gemini_usage_updated'));
-        } catch (e) {
-            console.error("Usage recording failed:", e);
-        }
-    };
 
     const systemPrompt = `당신은 최고 수준의 데이터베이스 설계 전문가이자 데이터 아키텍트입니다.
 입력된 비즈니스 요구사항 또는 프로젝트 문서를 분석하여 최적화된 논리적 데이터 모델을 도출하고 Mermaid.js erDiagram 형식으로 시각화 코드를 생성하는 것이 당신의 사명입니다.
@@ -118,82 +100,16 @@ ${additionalFeedback}
 
     try {
 
-        let initialModel = selectedModel && selectedModel !== 'auto' ? selectedModel : FALLBACK_MODELS[0];
-        if (!initialModel.startsWith('models/')) initialModel = `models/${initialModel}`;
-        
-        let currentModelIndex = FALLBACK_MODELS.indexOf(initialModel);
-        if (currentModelIndex === -1) currentModelIndex = 0;
-
-        const fetchWithRetry = async (maxModelRetries = FALLBACK_MODELS.length) => {
-            let modelRetries = 0;
-            while (modelRetries < maxModelRetries) {
-                const activeKey = keys[currentKeyIndex];
-                const modelId = FALLBACK_MODELS[currentModelIndex];
-                const fetchUrl = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`;
-                
-                const fetchOptions = {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", "x-goog-api-key": activeKey },
-                    body: JSON.stringify({
-                        contents: [{ role: "user", parts: [{ text: userInput }] }],
-                        generationConfig: { 
-                            temperature: 0.1, 
-                            maxOutputTokens: 16384,
-                            responseMimeType: "application/json"
-                        }
-                    })
-                };
-
-                const response = await fetch(fetchUrl, fetchOptions);
-                
-                if (response.ok) {
-                    recordUsage(modelId); // 사용량 기록
-                    return response;
-                }
-
-                const errData = await response.json().catch(() => ({}));
-                const errMsg = errData.error?.message || response.statusText || '';
-                const isModelUnavailable = response.status === 404 
-                    || response.status === 400
-                    || errMsg.toLowerCase().includes('not found')
-                    || errMsg.toLowerCase().includes('not supported')
-                    || errMsg.toLowerCase().includes('deprecated');
-
-                // 1. 에러 발생 시 항상 다음 API 키를 먼저 시도
-                if (keys.length > 1 && (currentKeyIndex + 1) < keys.length) {
-                    currentKeyIndex++;
-                    const reasonStr = response.status === 429 ? '할당량 초과' : (response.status >= 500 ? '서버 지연' : 'API 오류');
-                    if (onProgress) onProgress(`[${reasonStr}] 다음 키로 교체 시도 중 (${currentKeyIndex + 1}/${keys.length})`);
-                    continue;
-                }
-
-                // 2. 모든 키를 다 썼다면 모델 교체 시도
-                if (response.status === 429 || response.status >= 500 || isModelUnavailable) {
-                    modelRetries++;
-                    if (modelRetries < maxModelRetries) {
-                        currentKeyIndex = 0;
-                        const nextModelIndex = (currentModelIndex + 1) % FALLBACK_MODELS.length;
-                        const nextModelName = FALLBACK_MODELS[nextModelIndex].split('/').pop();
-                        const reason = isModelUnavailable && response.status !== 429 ? '모델 미지원' : (response.status === 429 ? '할당량 소진' : '서버 혼잡');
-                        const currentModelName = modelId.split('/').pop();
-                        
-                        if (onProgress) onProgress(`[${reason}] [${currentModelName}] 소진 → 5초 후 [${nextModelName}]으로 변경하여 재시도합니다.`);
-                        
-                        await new Promise(resolve => setTimeout(resolve, 5000));
-                        currentModelIndex = nextModelIndex;
-                        continue;
-                    }
-                    
-                    throw new Error("모든 API 키와 모델의 사용 한도가 소진되었습니다.");
-                }
-
-                throw new Error(errMsg || response.statusText);
+        const { data } = await callGeminiWithFallback({
+            apiKey,
+            modelId: selectedModel,
+            contents: [{ role: "user", parts: [{ text: userInput }] }],
+            generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 16384,
+                responseMimeType: "application/json"
             }
-            throw new Error("모든 모델을 시도했으나 응답을 받지 못했습니다.");
-        };
-
-        const response = await fetchWithRetry();
-        const data = await response.json();
+        });
         let content = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
 
         let jsonStr = content.trim();
@@ -226,22 +142,22 @@ ${additionalFeedback}
 
         const sanitizeJson = (str) => {
             // 1차: 원본 그대로
-            try { return JSON.parse(str); } catch (_) {}
+            try { return JSON.parse(str); } catch { /* ignore */ }
 
             // 2차: 제어문자 정제 후 파싱
             const cleaned = cleanControlChars(str);
-            try { return JSON.parse(cleaned); } catch (_) {}
+            try { return JSON.parse(cleaned); } catch { /* ignore */ }
 
             // 3차: 후행 쉼표 제거 후 파싱
             try {
                 return JSON.parse(cleaned.replace(/,\s*([}\]])/g, '$1'));
-            } catch (_) {}
+            } catch { /* ignore */ }
 
             // 4차: {…} 블록만 추출 후 파싱
             const match = cleaned.match(/\{[\s\S]*\}/);
             if (match) {
-                try { return JSON.parse(match[0]); } catch (_) {}
-                try { return JSON.parse(match[0].replace(/,\s*([}\]])/g, '$1')); } catch (_) {}
+                try { return JSON.parse(match[0]); } catch { /* ignore */ }
+                try { return JSON.parse(match[0].replace(/,\s*([}\]])/g, '$1')); } catch { /* ignore */ }
             }
 
             throw new Error("AI 응답을 JSON으로 파싱할 수 없습니다. 다시 시도해 주세요.");

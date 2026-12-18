@@ -7,7 +7,7 @@
  * AI 엔진은 앱의 Gemini API 키를 사용하며, 웹 AI(Gemini·Claude 등)에서 받은 응답을 붙여넣어도 같은 형식으로 처리한다.
  */
 import pptxgen from 'pptxgenjs';
-import { FALLBACK_MODELS } from './geminiModels.js';
+import { callGeminiWithFallback } from './geminiModels.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 오류 유형
@@ -267,39 +267,20 @@ export async function svgToPng(svg, viewBox, widthPx = DEFAULT_SETTINGS.renderWi
 export async function requestDiagramFromGemini({ prompt, apiKey, onProgress }) {
     const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(k => /^(AIza|AQ\.)/.test(k));
     if (!keys.length) throw new DiagramPipelineError('Gemini API 키가 없습니다. 우측 상단 설정에서 API 키를 등록하거나, 웹 AI 응답 붙여넣기를 사용하세요.');
-    let lastErr = '';
-    for (let mi = 0; mi < FALLBACK_MODELS.length; mi++) {
-        const modelId = FALLBACK_MODELS[mi];
-        for (let ki = 0; ki < keys.length; ki++) {
-            onProgress?.(`AI 다이어그램 생성 중… (${modelId.split('/').pop()}${keys.length > 1 ? `, 키 ${ki + 1}/${keys.length}` : ''})`);
-            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': keys[ki] },
-                body: JSON.stringify({
-                    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-                    generationConfig: { temperature: 0.4, maxOutputTokens: 16384 }
-                })
-            });
-            if (res.ok) {
-                const data = await res.json();
-                const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
-                if (text.trim()) {
-                    try {
-                        const usage = JSON.parse(localStorage.getItem('gemini_model_usage') || '{}');
-                        usage[modelId] = (usage[modelId] || 0) + 1;
-                        localStorage.setItem('gemini_model_usage', JSON.stringify(usage));
-                        window.dispatchEvent(new CustomEvent('gemini_usage_updated'));
-                    } catch { /* 사용량 기록 실패는 무시 */ }
-                    return text;
-                }
-                lastErr = '빈 응답';
-                continue;
-            }
-            const errData = await res.json().catch(() => ({}));
-            lastErr = errData.error?.message || res.statusText || String(res.status);
-        }
+    onProgress?.('AI 다이어그램 생성 중…');
+    try {
+        const { data } = await callGeminiWithFallback({
+            apiKey,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.4, maxOutputTokens: 16384 },
+        });
+        const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+        if (!text.trim()) throw new DiagramPipelineError('AI 응답을 받지 못했습니다: 빈 응답');
+        return text;
+    } catch (err) {
+        if (err instanceof DiagramPipelineError) throw err;
+        throw new DiagramPipelineError(`AI 응답을 받지 못했습니다: ${err.message}`);
     }
-    throw new DiagramPipelineError(`AI 응답을 받지 못했습니다: ${lastErr}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

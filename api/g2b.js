@@ -32,7 +32,7 @@ export default async function handler(req, res) {
                 const first_parsed = await first_resp.json();
                 first_items = first_parsed?.response?.body?.items || [];
                 total_count = parseInt(first_parsed?.response?.body?.totalCount || '0', 10);
-            } catch (e) {
+            } catch {
                 return [];
             }
 
@@ -53,7 +53,7 @@ export default async function handler(req, res) {
                     const resp = await fetch(url);
                     const data = await resp.json();
                     return data?.response?.body?.items || [];
-                } catch (e) {
+                } catch {
                     return [];
                 }
             });

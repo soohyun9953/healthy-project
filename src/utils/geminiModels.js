@@ -72,6 +72,55 @@ async function fetchWithOptionalTimeout(url, options, timeoutMs) {
     }
 }
 
+let _proxyUnavailable = false;
+
+/**
+ * 단일 Gemini generateContent 요청 전송기.
+ * 1차: 서버 프록시(/api/gemini-proxy)로 전송해 브라우저 네트워크 로그/URL에 키 노출 차단.
+ * 2차: 프록시 미배포(404) 또는 네트워크 오류 시 x-goog-api-key 헤더 기반 직접 호출로 폴백.
+ */
+export async function postGeminiGenerateContent({ apiKey, modelId, body, timeoutMs = 0 }) {
+    const normalizedModel = normalizeGeminiModelId(modelId);
+    const { contents, generationConfig, systemInstruction, tools } = body || {};
+
+    if (!_proxyUnavailable) {
+        try {
+            const proxyPayload = { apiKey, modelId: normalizedModel, contents, generationConfig };
+            if (systemInstruction !== undefined) proxyPayload.systemInstruction = systemInstruction;
+            if (tools !== undefined) proxyPayload.tools = tools;
+
+            const proxyRes = await fetchWithOptionalTimeout(
+                "/api/gemini-proxy",
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(proxyPayload),
+                },
+                timeoutMs
+            );
+
+            if (proxyRes.status !== 404) return proxyRes;
+            _proxyUnavailable = true;
+        } catch {
+            // 프록시 미배포/네트워크 오류 시 직접 호출로 폴백
+        }
+    }
+
+    const directUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
+    return fetchWithOptionalTimeout(
+        directUrl,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify(body),
+        },
+        timeoutMs
+    );
+}
+
 /**
  * 다중 API 키 순환 + 다중 모델 자동 폴백 + 서버 프록시 우선(/api/gemini-proxy) 공통 호출기.
  * - 한 모델이 404/400/429/5xx 또는 네트워크 오류로 실패하면 자동으로 다음 키/다음 모델로 전환한다.
@@ -82,6 +131,8 @@ export async function callGeminiWithFallback({
     modelId = DEFAULT_GEMINI_MODEL,
     contents,
     generationConfig = { temperature: 0.1 },
+    systemInstruction,
+    tools,
     timeoutMs = 0,
 }) {
     const keys = String(apiKey || "")
@@ -96,63 +147,24 @@ export async function callGeminiWithFallback({
     }
 
     const modelChain = buildModelFallbackChain(modelId);
+    const requestBody = { contents, generationConfig };
+    if (systemInstruction !== undefined) requestBody.systemInstruction = systemInstruction;
+    if (tools !== undefined) requestBody.tools = tools;
     let lastError = null;
-    let proxyUnavailable = false;
 
     for (const currentModel of modelChain) {
         for (const currentKey of keys) {
             let response = null;
-            let shouldFallbackDirect = proxyUnavailable;
-
-            // 1차: 서버 프록시 (/api/gemini-proxy)
-            if (!proxyUnavailable) {
-                try {
-                    const proxyRes = await fetchWithOptionalTimeout(
-                        "/api/gemini-proxy",
-                        {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                                apiKey: currentKey,
-                                modelId: currentModel,
-                                contents,
-                                generationConfig,
-                            }),
-                        },
-                        timeoutMs
-                    );
-
-                    if (proxyRes.status === 404) {
-                        proxyUnavailable = true;
-                        shouldFallbackDirect = true;
-                    } else {
-                        response = proxyRes;
-                    }
-                } catch {
-                    shouldFallbackDirect = true;
-                }
-            }
-
-            // 2차: 직접 호출 폴백 (x-goog-api-key 헤더 사용)
-            if (!response && shouldFallbackDirect) {
-                try {
-                    const directUrl = `https://generativelanguage.googleapis.com/v1beta/${currentModel}:generateContent`;
-                    response = await fetchWithOptionalTimeout(
-                        directUrl,
-                        {
-                            method: "POST",
-                            headers: {
-                                "Content-Type": "application/json",
-                                "x-goog-api-key": currentKey,
-                            },
-                            body: JSON.stringify({ contents, generationConfig }),
-                        },
-                        timeoutMs
-                    );
-                } catch (netErr) {
-                    lastError = netErr;
-                    continue;
-                }
+            try {
+                response = await postGeminiGenerateContent({
+                    apiKey: currentKey,
+                    modelId: currentModel,
+                    body: requestBody,
+                    timeoutMs,
+                });
+            } catch (netErr) {
+                lastError = netErr;
+                continue;
             }
 
             if (!response) continue;

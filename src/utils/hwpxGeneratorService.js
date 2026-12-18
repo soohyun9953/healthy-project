@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { processFile } from './fileExtractor.js';
-import { FALLBACK_MODELS } from './geminiModels.js';
+import { callGeminiWithFallback, normalizeGeminiModelId } from './geminiModels.js';
 
 /**
  * Gemini API를 호출하여 HWPX 템플릿의 문단을 소스 문서들의 내용에 맞게 치환할 텍스트 맵을 생성합니다.
@@ -51,84 +51,31 @@ ${materialsText.substring(0, 800000)}
 ${paragraphsJson}
 `;
 
-    let initialModel = selectedModel && selectedModel !== 'auto' ? selectedModel : FALLBACK_MODELS[0];
-    if (!initialModel.startsWith('models/')) initialModel = `models/${initialModel}`;
-    
-    let currentModelIndex = FALLBACK_MODELS.indexOf(initialModel);
-    if (currentModelIndex === -1) currentModelIndex = 0;
-    let currentKeyIndex = 0;
+    const initialModel = normalizeGeminiModelId(selectedModel);
+    if (onProgress) onProgress(`Gemini API 호출 중... (모델: ${initialModel.split('/').pop()})`);
 
-    const fetchWithRetry = async (maxModelRetries = FALLBACK_MODELS.length) => {
-        const headers = { 'Content-Type': 'application/json' };
-        const keys = String(apiKey || '').split(',').map(k => k.trim()).filter(k => k.match(/^(AIza|AQ\.)/));
-        if (keys.length === 0) {
-            throw new Error("유효한 Gemini API 키가 제공되지 않았습니다. [설정] 메뉴에서 API 키를 등록해 주세요.");
-        }
-
-        const modelToUse = FALLBACK_MODELS[currentModelIndex] || FALLBACK_MODELS[0];
-        const keyToUse = keys[currentKeyIndex];
-
-        if (onProgress) onProgress(`Gemini API 호출 중... (모델: ${modelToUse.split('/').pop()})`);
-
-        const apiURL = `https://generativelanguage.googleapis.com/v1beta/${modelToUse}:generateContent`;
-        headers['x-goog-api-key'] = keyToUse;
-        const reqBody = {
+    try {
+        const { data: resJson } = await callGeminiWithFallback({
+            apiKey,
+            modelId: selectedModel,
             contents: [{ parts: [{ text: userInput }] }],
-            generationConfig: {
-                responseMimeType: "application/json"
-            }
-        };
+            generationConfig: { responseMimeType: "application/json" }
+        });
+
+        const textResponse = resJson.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!textResponse) throw new Error("API 응답에 텍스트 데이터가 포함되어 있지 않습니다.");
 
         try {
-            const response = await fetch(apiURL, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify(reqBody)
-            });
-
-            if (!response.ok) {
-                const errData = await response.json().catch(() => ({}));
-                throw new Error(errData.error?.message || `HTTP ${response.status}`);
-            }
-
-            const resJson = await response.json();
-            const textResponse = resJson.candidates?.[0]?.content?.parts?.[0]?.text;
-            
-            if (!textResponse) throw new Error("API 응답에 텍스트 데이터가 포함되어 있지 않습니다.");
-
-            // JSON 파싱
-            let parsedMap;
-            try {
-                const cleanText = textResponse.replace(/^```json\s*|```\s*$/g, '').trim();
-                parsedMap = JSON.parse(cleanText);
-            } catch {
-                console.error("JSON 파싱 에러:", textResponse);
-                throw new Error("AI가 보고서 작성에 필요한 유효한 JSON 형식의 데이터 생성에 실패했습니다.");
-            }
-
-            return parsedMap;
-
-        } catch (error) {
-            console.warn(`호출 실패:`, error.message);
-
-            if (keys.length > 1 && currentKeyIndex < keys.length - 1) {
-                currentKeyIndex++;
-                if (onProgress) onProgress(`보조 API 키로 전환하여 재시도 중...`);
-                return fetchWithRetry(maxModelRetries);
-            } else {
-                currentKeyIndex = 0;
-                if (maxModelRetries > 1) {
-                    currentModelIndex = (currentModelIndex + 1) % FALLBACK_MODELS.length;
-                    if (onProgress) onProgress(`대체 AI 모델로 전환하여 재시도 중...`);
-                    return fetchWithRetry(maxModelRetries - 1);
-                } else {
-                    throw new Error(`AI 호출 및 폴백에 최종 실패했습니다: ${error.message}`);
-                }
-            }
+            const cleanText = textResponse.replace(/^```json\s*|```\s*$/g, '').trim();
+            return JSON.parse(cleanText);
+        } catch {
+            console.error("JSON 파싱 에러:", textResponse);
+            throw new Error("AI가 보고서 작성에 필요한 유효한 JSON 형식의 데이터 생성에 실패했습니다.");
         }
-    };
-
-    return await fetchWithRetry();
+    } catch (error) {
+        console.warn(`호출 실패:`, error.message);
+        throw new Error(`AI 호출 및 폴백에 최종 실패했습니다: ${error.message}`);
+    }
 }
 
 /**

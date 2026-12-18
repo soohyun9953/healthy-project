@@ -392,7 +392,7 @@ export async function inspectPptxCompliance(targetFile, masterSpec = DEFAULT_MAS
         tNodes.forEach(tNode => {
             const text = tNode.textContent || '';
             if (text.includes('출처')) {
-                const citationMatch = text.match(/([*※\[]?[ ]*출처[ ]*[:\]]?[ ]*)/);
+                const citationMatch = text.match(/([*※[]?[ ]*출처[ ]*[:\]]?[ ]*)/);
                 if (citationMatch) {
                     const foundPrefix = citationMatch[1];
                     const standardPrefix = '※ 출처 : ';
@@ -419,7 +419,6 @@ export async function inspectPptxCompliance(targetFile, masterSpec = DEFAULT_MAS
 
         // ── 3) [HEADER_BREADCRUMB_ERROR] 섹션 번호 및 마침표 규칙 불일치 ──
         let foundSectionTitle = false;
-        let foundBreadcrumb = false;
         const shapes = findElementsByLocalName(slideDoc, 'sp');
 
         shapes.forEach(sp => {
@@ -449,13 +448,6 @@ export async function inspectPptxCompliance(targetFile, masterSpec = DEFAULT_MAS
                 }
             }
 
-            // 브레드크럼 검출
-            if (text.includes('>') || text.includes('환경분석') || text.includes('전략수립') || text.includes('이행계획')) {
-                const xfrm = getShapeXfrm(sp);
-                if (xfrm && xfrm.y < slideSize.cy * 0.15) {
-                    foundBreadcrumb = true;
-                }
-            }
         });
 
         if (!foundSectionTitle && slideNum > 2) {
@@ -604,8 +596,7 @@ export async function autoFixPptxFormatting(targetFile, masterSpec = DEFAULT_MAS
         fixFonts = true,
         fixCitations = true,
         fixPositions = true,
-        fixBreadcrumbDots = true,
-        selectedViolationIds = null // null이면 전체 자동 교정 대상 적용
+        fixBreadcrumbDots = true
     } = fixOptions;
 
     const zip = new JSZip();
@@ -660,7 +651,7 @@ export async function autoFixPptxFormatting(targetFile, masterSpec = DEFAULT_MAS
                 const raw = tNode.textContent || '';
                 if (raw.includes('출처')) {
                     // *출처:, ※출처 :, [출처], 출처 : 등을 "※ 출처 : "로 정규식 치환
-                    const replaced = raw.replace(/([*※\[]?[ ]*출처[ ]*[:\]]?[ ]*)/g, '※ 출처 : ');
+                    const replaced = raw.replace(/([*※[]?[ ]*출처[ ]*[:\]]?[ ]*)/g, '※ 출처 : ');
                     if (replaced !== raw) {
                         tNode.textContent = replaced;
                         modified = true;

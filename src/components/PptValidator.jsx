@@ -246,15 +246,6 @@ const check_word_boundary = (text, match_index, matched_length, duplicated_word)
   return true;
 };
 
-// ── 로마자 변환 헬퍼 함수 ─────────────────────────
-const roman_to_int = (roman) => {
-  const map = {
-    'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5,
-    'VI': 6, 'VII': 7, 'VIII': 8, 'IX': 9, 'X': 10
-  };
-  return map[roman.toUpperCase()] || null;
-};
-
 // ── 개인정보/민감정보 패턴 검출 헬퍼 ─────────────────────────
 // 문서 본문에 남아있으면 안 되는 대표적인 개인정보 패턴을 정규식으로 탐지한다.
 const PII_PATTERNS = [
@@ -598,7 +589,7 @@ export default function PptValidator({ apiKey }) {
     if (!userDictText.trim()) return list;
     const lines = userDictText.split('\n');
     lines.forEach(line => {
-      const parts = line.split(/[=➜➔>:\-]/);
+      const parts = line.split(/[=➜➔>:-]/);
       if (parts.length >= 2) {
         const typo = parts[0].trim();
         const correction = parts[1].trim();
@@ -787,7 +778,7 @@ export default function PptValidator({ apiKey }) {
 
     const lines = userDictText.split('\n');
     lines.forEach(line => {
-      const parts = line.split(/[=➜➔>:\-]/);
+      const parts = line.split(/[=➜➔>:-]/);
       if (parts.length >= 2) {
         const typo = parts[0].trim();
         const correction = parts[1].trim();
@@ -991,7 +982,7 @@ export default function PptValidator({ apiKey }) {
                 if (checkEngKoMixed) {
                   const words = text.split(/\s+/);
                   words.forEach(word => {
-                    const cleanWord = word.replace(/^[.,;:!?()\[\]"']+|[.,;:!?()\[\]"']+$/g, '');
+                    const cleanWord = word.replace(/^[.,;:!?()[\]"']+|[.,;:!?()[\]"']+$/g, '');
                     const mixRegex = /[a-zA-Z][가-힣ㄱ-ㅎㅏ-ㅣ]|[가-힣ㄱ-ㅎㅏ-ㅣ][a-zA-Z]/;
                     if (mixRegex.test(cleanWord)) {
                       const exists = allEngKoMixed.some(e => 
@@ -1148,7 +1139,6 @@ export default function PptValidator({ apiKey }) {
                   prevVertpos = -1;
                 }
 
-                const slideNum = currentHwpxPage;
                 
                 let p_text_list = [];
                 for (let k = 0; k < childs.length; k++) {
@@ -1272,7 +1262,7 @@ export default function PptValidator({ apiKey }) {
                   if (checkEngKoMixed) {
                     const words = paragraph_text.split(/\s+/);
                     words.forEach(word => {
-                      const cleanWord = word.replace(/^[.,;:!?()\[\]"']+|[.,;:!?()\[\]"']+$/g, '');
+                      const cleanWord = word.replace(/^[.,;:!?()[\]"']+|[.,;:!?()[\]"']+$/g, '');
                       const mixRegex = /[a-zA-Z][가-힣ㄱ-ㅎㅏ-ㅣ]|[가-힣ㄱ-ㅎㅏ-ㅣ][a-zA-Z]/;
                       if (mixRegex.test(cleanWord)) {
                         const exists = allEngKoMixed.some(e => 
@@ -1815,7 +1805,7 @@ export default function PptValidator({ apiKey }) {
               const text = shape.text;
               const words = text.split(/\s+/);
               words.forEach(word => {
-                const cleanWord = word.replace(/^[.,;:!?()\[\]"']+|[.,;:!?()\[\]"']+$/g, '');
+                const cleanWord = word.replace(/^[.,;:!?()[\]"']+|[.,;:!?()[\]"']+$/g, '');
                 const mixRegex = /[a-zA-Z][가-힣ㄱ-ㅎㅏ-ㅣ]|[가-힣ㄱ-ㅎㅏ-ㅣ][a-zA-Z]/;
                 if (mixRegex.test(cleanWord)) {
                   const exists = allEngKoMixed.some(e => 
@@ -2000,8 +1990,8 @@ export default function PptValidator({ apiKey }) {
             let level3Text = ''; // 3레벨 (좌측하단 소분류/메인타이틀)
             let rightPageText = '';
 
-            const roman_regex = /^\s*(I|II|III|IV|V|VI|VII|VIII|IX|X)[\.\s]/i;
-            const num_regex = /^\s*([0-9]+(\.[0-9]+)*)[\s\.]/;
+            const roman_regex = /^\s*(I|II|III|IV|V|VI|VII|VIII|IX|X)[.\s]/i;
+            const num_regex = /^\s*([0-9]+(\.[0-9]+)*)[\s.]/;
             const year_regex = /^\s*(19|20)\d{2}\b/;
 
             // 상단 영역에 위치한 도형들(y<1300000 또는 제목 도형) 수집

@@ -1,6 +1,5 @@
-import { FALLBACK_MODELS } from './utils/geminiModels.js';
+import { FALLBACK_MODELS, postGeminiGenerateContent } from './utils/geminiModels.js';
 
-const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const MCP_SERVER_URL = 'https://lexguard-mcp.onrender.com/mcp';
 const LOCAL_RAG_URL = 'http://localhost:8000/api/query';
 
@@ -117,7 +116,6 @@ export async function askLawAssistant(query, apiKey, history = [], onMcpCall = n
     while (modelRetries < maxModelRetries) {
       const activeKey = keys[currentKeyIndex];
       const modelId = FALLBACK_MODELS[currentModelIndex];
-      const fetchUrl = `${GEMINI_BASE_URL}/${modelId}:generateContent`;
 
       const payload = {
         systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -127,11 +125,7 @@ export async function askLawAssistant(query, apiKey, history = [], onMcpCall = n
       };
 
       try {
-        const response = await fetch(fetchUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
-          body: JSON.stringify(payload),
-        });
+        const response = await postGeminiGenerateContent({ apiKey: activeKey, modelId, body: payload });
 
         if (response.ok) {
           return await response.json();
@@ -263,14 +257,14 @@ export async function askGeneralLawAssistant(query, apiKey, history = []) {
       const modelId = FALLBACK_MODELS[currentModelIndex];
       
       try {
-        const response = await fetch(`${GEMINI_BASE_URL}/${modelId}:generateContent`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
-          body: JSON.stringify({
+        const response = await postGeminiGenerateContent({
+          apiKey: activeKey,
+          modelId,
+          body: {
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: reqContents,
             generationConfig: { temperature: 0.2 }
-          }),
+          },
         });
 
         if (response.ok) return await response.json();
@@ -397,14 +391,14 @@ export async function askLocalRagAssistant(query, apiKey, history = [], onRagCal
         const modelId = FALLBACK_MODELS[currentModelIndex];
         
         try {
-          const response = await fetch(`${GEMINI_BASE_URL}/${modelId}:generateContent`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
-            body: JSON.stringify({
+          const response = await postGeminiGenerateContent({
+            apiKey: activeKey,
+            modelId,
+            body: {
               systemInstruction: { parts: [{ text: systemInstruction }] },
               contents: reqContents,
               generationConfig: { temperature: 0.1 } // 낮은 온도로 사실 기반 정확도 유지
-            }),
+            },
           });
 
           if (response.ok) return await response.json();

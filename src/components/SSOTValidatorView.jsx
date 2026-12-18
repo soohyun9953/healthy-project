@@ -53,7 +53,6 @@ import {
     OFFICIAL_RTM_TEMPLATE_ITEMS,
     parseRfpContent,
     applyRfpToMasterData,
-    flattenDetailedRequirements
 } from '../utils/ssotValidator';
 import { extractStructuredFileContent } from '../utils/fileExtractor';
 import { localDateStr } from '../utils/localTime';
@@ -104,7 +103,7 @@ export default function SSOTValidatorView({ apiKey }) {
     const [batchResults, setBatchResults] = useState([]); // 검수 결과 배열
     const [selectedFileIdx, setSelectedFileIdx] = useState(0); // 현재 상세 검토 중인 파일 인덱스
 
-    const [isExtracting, setIsExtracting] = useState(false);
+    const [, setIsExtracting] = useState(false);
     const [isValidating, setIsValidating] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
 
@@ -542,7 +541,7 @@ export default function SSOTValidatorView({ apiKey }) {
         const lines = bulkReqText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         const parsed = [];
 
-        lines.forEach((line, idx) => {
+        lines.forEach((line) => {
             // "SFR-001 | 명칭 | 키워드" 또는 탭/쉼표 구분
             const parts = line.split(/[|\t,]/).map(p => p.trim());
             if (parts.length >= 2) {
@@ -728,7 +727,6 @@ export default function SSOTValidatorView({ apiKey }) {
             fileInputRef.current.value = '';
         }
     };
-    const handleClearAllTargetFiles = handleResetUpload;
 
     // ── 다중 파일 일괄 검증 실행 ─────────────────────────────────
     const handleStartValidation = async () => {

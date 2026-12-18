@@ -16,7 +16,7 @@ function getFileTypeLabel(ext) {
 }
 
 // ── FileUploadArea 컴포넌트 ──────────────────────────────────
-function FileUploadArea({ label, icon: Icon, fileName, onFileSelect, onFileClear, textValue, onTextChange, placeholder, isLoading, loadError }) {
+function FileUploadArea({ label, icon: _Icon, fileName, onFileSelect, onFileClear, textValue, onTextChange, placeholder, isLoading, loadError }) {
     const fileRef = useRef(null);
     const [isDragging, setIsDragging] = useState(false);
 

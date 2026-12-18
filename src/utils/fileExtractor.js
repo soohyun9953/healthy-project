@@ -579,7 +579,6 @@ export async function extractTextFromHWPX(file) {
     });
 
     let currentPage = 1;
-    let prevVertpos = -1;
 
     for (let sIdx = 0; sIdx < sectionFiles.length; sIdx++) {
         const fileName = sectionFiles[sIdx];

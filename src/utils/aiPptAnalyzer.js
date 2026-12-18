@@ -1,15 +1,4 @@
-import { FALLBACK_MODELS } from './geminiModels.js';
-
-function recordUsage(modelName) {
-    try {
-        const usage = JSON.parse(localStorage.getItem('gemini_model_usage') || '{}');
-        usage[modelName] = (usage[modelName] || 0) + 1;
-        localStorage.setItem('gemini_model_usage', JSON.stringify(usage));
-        window.dispatchEvent(new CustomEvent('gemini_usage_updated'));
-    } catch (e) {
-        console.error("Usage recording failed:", e);
-    }
-}
+import { callGeminiWithFallback } from './geminiModels.js';
 
 const systemPrompt = `당신은 최고 수준의 프레젠테이션 기획자이자 비즈니스 컨설턴트입니다.
 단순히 주어진 텍스트를 옮겨 적는 것이 아니라, 문서의 "진짜 의도와 핵심 가치"를 완벽히 이해하고 재해석하여 전문가 수준의 슬라이드로 구성해야 합니다.
@@ -119,9 +108,6 @@ async function analyzeChunk(chunkText, emphasisText, targetSlideCount, apiKey, o
         throw new Error("유효한 API 키가 제공되지 않았습니다.");
     }
 
-    let currentKeyIndex = 0;
-    let currentModelIndex = 0;
-
     const emphasisSection = emphasisText ? `\n\n[사용자 특별 강조 요청사항]\n다음 내용을 레이아웃 구성과 색상 및 키워드 선정 시 최우선으로 반영하고 눈에 띄게 강조하세요:\n${emphasisText}` : '';
     const slideConstraint = targetSlideCount > 0 ? `\n\n[중요: 슬라이드 장수 제약]\n이 구간의 결과물은 정확히 ${targetSlideCount}장이 되도록 구조화하세요.\n특히 1장일 경우, 모든 텍스트를 나열하지 말고 단 1장의 대시보드/인포그래픽 형태로 압축하여, 흐름도(PROCESS_FLOW)나 구조도(ARCHITECTURE_LAYER) 중심의 초고밀도 시각화 슬라이드를 완성하세요.` : '';
     const continuationSection = chunkInfo && chunkInfo.total > 1
@@ -136,75 +122,16 @@ async function analyzeChunk(chunkText, emphasisText, targetSlideCount, apiKey, o
             : "입력된 내용의 시각화 흐름 및 구조 분석 중...");
     }
 
-    const fetchWithRetry = async (maxModelRetries = FALLBACK_MODELS.length) => {
-        let modelRetries = 0;
-        while (modelRetries < maxModelRetries) {
-            const activeKey = keys[currentKeyIndex];
-            const modelId = FALLBACK_MODELS[currentModelIndex];
-            const fetchUrl = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`;
-            
-            const fetchOptions = {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "x-goog-api-key": activeKey },
-                body: JSON.stringify({
-                    contents: [{ role: "user", parts: [{ text: userInput }] }],
-                    generationConfig: { 
-                        temperature: 0.3, 
-                        maxOutputTokens: 8192,
-                        responseMimeType: "application/json"
-                    }
-                })
-            };
-
-            const response = await fetch(fetchUrl, fetchOptions);
-            
-            if (response.ok) {
-                recordUsage(modelId);
-                return response;
-            }
-
-            const errData = await response.json().catch(() => ({}));
-            const errMsg = errData.error?.message || response.statusText || '';
-            const isModelUnavailable = response.status === 404 || response.status === 400
-                || errMsg.toLowerCase().includes('not found')
-                || errMsg.toLowerCase().includes('not supported')
-                || errMsg.toLowerCase().includes('deprecated');
-
-            // 1. 에러 발생 시 항상 다음 API 키를 먼저 시도 (API 키 오류, 429, 500+ 등 대비)
-            if (keys.length > 1 && (currentKeyIndex + 1) < keys.length) {
-                currentKeyIndex++;
-                if (onProgress) onProgress(`API 오류 또는 할당량 초과. 다음 키로 시도 중 (${currentKeyIndex + 1}/${keys.length})`);
-                continue;
-            }
-
-            // 2. 모든 키를 소진한 경우 다음 모델로 교체
-            if (response.status === 429 || response.status >= 500 || isModelUnavailable) {
-                modelRetries++;
-                if (modelRetries < maxModelRetries) {
-                    currentKeyIndex = 0;
-                    const nextModelIndex = (currentModelIndex + 1) % FALLBACK_MODELS.length;
-                    const nextModelName = FALLBACK_MODELS[nextModelIndex].split('/').pop();
-                    const reason = response.status === 429 ? '할당량 초과' : (response.status >= 500 ? '서버 오류' : '모델 미지원/오류');
-                    const currentModelName = modelId.split('/').pop();
-                    
-                    if (onProgress) onProgress(`[${reason}] [${currentModelName}] 소진 → 5초 후 [${nextModelName}]으로 변경하여 재시도합니다.`);
-                    
-                    await new Promise(resolve => setTimeout(resolve, 5000));
-                    currentModelIndex = nextModelIndex;
-                    continue;
-                }
-                
-                throw new Error("모든 API 키와 모델의 사용 한도가 소진되었습니다.");
-            }
-
-            throw new Error(errMsg || response.statusText);
-        }
-        throw new Error("모든 모델을 시도했으나 응답을 받지 못했습니다.");
-    };
-
     try {
-        const response = await fetchWithRetry();
-        const data = await response.json();
+        const { data } = await callGeminiWithFallback({
+            apiKey,
+            contents: [{ role: "user", parts: [{ text: userInput }] }],
+            generationConfig: {
+                temperature: 0.3,
+                maxOutputTokens: 8192,
+                responseMimeType: "application/json"
+            }
+        });
         let content = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
         
         let jsonStr = content.trim();

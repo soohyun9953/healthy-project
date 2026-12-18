@@ -3,7 +3,7 @@
 //  Gemini 텍스트 기반 회의록 생성 파이프라인
 // ─────────────────────────────────────────────
 
-import { FALLBACK_MODELS, buildModelFallbackChain } from './utils/geminiModels.js';
+import { FALLBACK_MODELS, buildModelFallbackChain, postGeminiGenerateContent } from './utils/geminiModels.js';
 
 // 초고속 1회 통합 분석 상한 (약 5시간 분량 녹취록까지 단일 호출로 5~15초 내 처리)
 const MAX_FAST_SINGLE_PASS_CHARS = 120000;
@@ -50,7 +50,6 @@ export async function callGeminiWithFallback(keys, contents, {
     while (modelRetries < maxModelRetries) {
         const activeKey = keys[currentKeyIndex];
         const modelId = MODELS[currentModelIndex];
-        const url = `https://generativelanguage.googleapis.com/v1beta/${modelId}:generateContent`;
 
         let elapsedTimer = null;
         if (onProgress) {
@@ -78,11 +77,7 @@ export async function callGeminiWithFallback(keys, contents, {
 
         let res;
         try {
-            res = await fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
-                body: JSON.stringify(body),
-            });
+            res = await postGeminiGenerateContent({ apiKey: activeKey, modelId, body });
         } catch (netErr) {
             triedKeysForCurrentModel++;
             if (keys.length > 1 && triedKeysForCurrentModel < keys.length) {

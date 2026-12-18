@@ -67,7 +67,6 @@ export default function BatchAutomationView({ apiKey }) {
 
     // 결함 상세 조회 모달
     const [inspectingItem, setInspectingItem] = useState(null);
-    const [issueFilterSeverity, setIssueFilterSeverity] = useState('ALL');
 
     // 토스트 및 내보내기 상태
     const [toastMessage, setToastMessage] = useState(null);
@@ -505,7 +504,7 @@ export default function BatchAutomationView({ apiKey }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     {queueState !== 'RUNNING' ? (
                         <button
-                            onClick={handleStartQueue}
+                            onClick={queueState === 'PAUSED' ? handleResumeQueue : handleStartQueue}
                             disabled={queueItems.length === 0}
                             style={{
                                 padding: '8px 16px',

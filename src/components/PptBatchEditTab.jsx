@@ -72,7 +72,7 @@ export default function PptBatchEditTab({ setErrorMsg, setSuccessMsg }) {
     const [applySequentialSlideNum, setApplySequentialSlideNum] = useState(false); // 옵션 M: 슬라이드 시작 번호 순차 지정
     const [initialFirstSlideNum, setInitialFirstSlideNum] = useState(1); // 첫 파일 시작 번호 (기본 1)
     const [applyFormatReset, setApplyFormatReset] = useState(false); // 옵션 N: 슬라이드 서식 자동 다시 설정 (상단 목차 텍스트 맞춤: 중간)
-    const [topHeaderMiddleAlign, setTopHeaderMiddleAlign] = useState(true); // 옵션 N 하위 옵션: 상단 목차 세로 중간 맞춤
+    const topHeaderMiddleAlign = true; // 옵션 N 하위 옵션: 상단 목차 세로 중간 맞춤
     const [mergeToOneFile, setMergeToOneFile] = useState(false); // 옵션 P: 다중 PPT를 하나의 PPT 파일로 병합 (최하단)
     const [applyDocMetadata, setApplyDocMetadata] = useState(false); // 옵션 Q: PPT 파일 정보(제목 · 만든이) 일괄 변경
     const [applyImageCompress, setApplyImageCompress] = useState(false); // 옵션 R: 그림 용량 줄이기 (보이는 크기에 맞춰 축소·재압축)

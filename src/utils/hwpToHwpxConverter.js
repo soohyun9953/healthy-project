@@ -77,7 +77,7 @@ function inflateBuffer(buf) {
   if (!buf || buf.length === 0) return new Uint8Array(0);
   try {
     return pako.inflate(buf);
-  } catch (e1) {
+  } catch {
     try {
       return pako.inflateRaw(buf);
     } catch (e2) {
@@ -415,10 +415,10 @@ export async function buildHwpxFromDocModel(docModel) {
     let charPrId = "0";
     let paraPrId = "0";
 
-    if (/^[0-9]+[\.\s]|^[ⅠⅡⅢⅣⅤ]|^\[.+\]|^제[0-9]+장/.test(text)) {
+    if (/^[0-9]+[.\s]|^[ⅠⅡⅢⅣⅤ]|^\[.+\]|^제[0-9]+장/.test(text)) {
       charPrId = "1";
       paraPrId = "1";
-    } else if (/^[가-하][\.\s]|^\([0-9]+\)|^■|^◆|^●/.test(text)) {
+    } else if (/^[가-하][.\s]|^\([0-9]+\)|^■|^◆|^●/.test(text)) {
       charPrId = "2";
       paraPrId = "0";
     }

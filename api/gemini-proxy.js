@@ -9,7 +9,7 @@ export default async function handler(req, res) {
         return res.status(405).json({ error: 'POST 요청만 허용됩니다.' });
     }
 
-    const { apiKey, modelId, contents, generationConfig } = req.body || {};
+    const { apiKey, modelId, contents, generationConfig, systemInstruction, tools } = req.body || {};
 
     if (!apiKey || !/^(AIza|AQ\.)/.test(String(apiKey))) {
         return res.status(400).json({ error: '유효한 Gemini API 키 형식이 아닙니다.' });
@@ -27,16 +27,20 @@ export default async function handler(req, res) {
     const targetUrl = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent`;
 
     try {
+        const upstreamBody = {
+            contents,
+            generationConfig: generationConfig || { temperature: 0.1 }
+        };
+        if (systemInstruction !== undefined) upstreamBody.systemInstruction = systemInstruction;
+        if (tools !== undefined) upstreamBody.tools = tools;
+
         const upstream = await fetch(targetUrl, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'x-goog-api-key': apiKey
             },
-            body: JSON.stringify({
-                contents,
-                generationConfig: generationConfig || { temperature: 0.1 }
-            })
+            body: JSON.stringify(upstreamBody)
         });
 
         const bodyText = await upstream.text();

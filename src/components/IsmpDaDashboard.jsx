@@ -21,7 +21,7 @@ import { ismpDaData } from '../utils/ismpDaMockData';
 export default function IsmpDaDashboard() {
     // 로컬 상태로 Mock 데이터 복사하여 시뮬레이션
     const [complianceScore, setComplianceScore] = useState(ismpDaData.complianceScore);
-    const [subjectAreas, setSubjectAreas] = useState(ismpDaData.subjectAreas);
+    const [, setSubjectAreas] = useState(ismpDaData.subjectAreas);
     const [polyglotDb, setPolyglotDb] = useState(ismpDaData.polyglotDb);
     const [typoIssues, setTypoIssues] = useState(ismpDaData.typoIssues);
     

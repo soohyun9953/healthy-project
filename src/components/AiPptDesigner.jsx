@@ -75,7 +75,7 @@ export default function AiPptDesigner({ apiKey }) {
                 const content = await zip.file(slideFile).async('string');
                 let slideText = `\n\n--- [원본 슬라이드 ${i + 1}] ---\n`;
                 // Group text by <a:p> (paragraph) to preserve sentence structure
-                const paragraphs = content.match(/<a:p[\s\>][\s\S]*?<\/a:p>/g) || content.match(/<a:p>[^]*?<\/a:p>/g);
+                const paragraphs = content.match(/<a:p[\s>][\s\S]*?<\/a:p>/g) || content.match(/<a:p>[^]*?<\/a:p>/g);
                 if (paragraphs) {
                     paragraphs.forEach(p => {
                         const texts = p.match(/<a:t[^>]*>(.*?)<\/a:t>/g);

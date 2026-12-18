@@ -13,7 +13,6 @@ import {
     extractTablesFromFile,
     runStage1Validation
 } from './ssotValidator.js';
-import { loadDesignTokens } from './designTokens.js';
 import { searchRagHybrid, formatTopChunksForPrompt } from './clientRagIndexer.js';
 import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
 import { localDateStr } from './localTime';
@@ -88,7 +87,7 @@ export async function executeWithBackoff(asyncFn, { maxRetries = 4, baseDelayMs 
 }
 
 // ── 2. AI 문맥 검수 단일 호출 헬퍼 (RAG 결합) ────────────────────
-async function runSingleFileAiCheck({ fileContent, masterData, apiKey, modelId, ragContext, onRetry }) {
+async function runSingleFileAiCheck({ fileContent, apiKey, modelId, ragContext, onRetry }) {
     const textSnippet = fileContent.text.length > 4000
         ? fileContent.text.substring(0, 4000) + '...(이하 중략)'
         : fileContent.text;

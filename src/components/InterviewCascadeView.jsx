@@ -27,7 +27,6 @@ import {
 } from 'lucide-react';
 import { saveAs } from 'file-saver';
 import {
-    parseInterviewFileMeta,
     extractMultipleInterviewFiles,
     runInterviewCascadePipeline,
     syncToSSOTRequirements,
@@ -45,7 +44,7 @@ export default function InterviewCascadeView({ apiKey }) {
     // ── 상태 관리 ───────────────────────────────────────────────────
     // 업로드된 인터뷰 파일 목록
     const [interviewFiles, setInterviewFiles] = useState([]);
-    const [isParsingFiles, setIsParsingFiles] = useState(false);
+    const [, setIsParsingFiles] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
 
     // AI 연쇄 추출 진행 상태
@@ -56,7 +55,7 @@ export default function InterviewCascadeView({ apiKey }) {
     const [cascadeData, setCascadeData] = useState(() => {
         const saved = localStorage.getItem('healthy_project_cascade_data');
         if (saved) {
-            try { return JSON.parse(saved); } catch (_) {}
+            try { return JSON.parse(saved); } catch { /* ignore */ }
         }
         return DEFAULT_SAMPLE_CASCADE_DATA;
     });
@@ -82,7 +81,7 @@ export default function InterviewCascadeView({ apiKey }) {
     useEffect(() => {
         try {
             localStorage.setItem('healthy_project_cascade_data', JSON.stringify(cascadeData));
-        } catch (_) {}
+        } catch { /* ignore */ }
     }, [cascadeData]);
 
     const showToast = (msg, type = 'success') => {
@@ -355,7 +354,6 @@ export default function InterviewCascadeView({ apiKey }) {
         );
     }, [cascadeData.derivedRequirements, searchKeyword]);
 
-    const tokens = loadDesignTokens();
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>

@@ -30,7 +30,7 @@ export default defineConfig({
 
             const scriptPath = possiblePaths.find(p => fs.existsSync(p)) || possiblePaths[0];
             
-            exec(`${pythonCmd} "${scriptPath}"`, (error, stdout, stderr) => {
+            exec(`${pythonCmd} "${scriptPath}"`, (error) => {
               if (error) {
                 console.error(`Exec error: ${error}`);
                 res.statusCode = 500;
@@ -119,7 +119,7 @@ export default defineConfig({
               });
 
               let body_json = {};
-              try { body_json = JSON.parse(body_str); } catch (e) {}
+              try { body_json = JSON.parse(body_str); } catch { /* ignore */ }
 
               const service_key = body_json.service_key || body_json.serviceKey || '';
               const inqry_bgn_dt = body_json.inqry_bgn_dt || body_json.inqryBgnDt || '';
@@ -159,7 +159,7 @@ export default defineConfig({
                   const first_parsed = JSON.parse(first_txt);
                   first_items = first_parsed?.response?.body?.items || [];
                   total_count = parseInt(first_parsed?.response?.body?.totalCount || '0', 10);
-                } catch (e) {
+                } catch {
                   return [];
                 }
 
@@ -180,7 +180,7 @@ export default defineConfig({
                     const txt = await https_get(url);
                     const parsed = JSON.parse(txt);
                     return parsed?.response?.body?.items || [];
-                  } catch (e) {
+                  } catch {
                     return [];
                   }
                 });

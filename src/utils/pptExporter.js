@@ -18,7 +18,7 @@ export function buildNextVersionFileName(originalName) {
     const base = lastDot > 0 ? cleaned.slice(0, lastDot) : cleaned;
     const ext = lastDot > 0 ? cleaned.slice(lastDot) : '';
 
-    const versionRe = /(^|[^a-zA-Z0-9])([vV]\.?)(\d+(?:\.\d+)*)(?=[^a-zA-Z0-9]*$|[_\-\s(（\[].*$)/g;
+    const versionRe = /(^|[^a-zA-Z0-9])([vV]\.?)(\d+(?:\.\d+)*)(?=[^a-zA-Z0-9]*$|[_\-\s(（[].*$)/g;
     let lastMatch = null;
     let m;
     while ((m = versionRe.exec(base)) !== null) {
@@ -2624,7 +2624,6 @@ export async function processPptBatch(pptFile, options) {
                     const useColStyle = Boolean(applyFirstColHeaderStyle);
                     const headerSzVal = String(Math.round((parseFloat(tableHeaderFontSize) || 11) * 100));
                     const firstColSzVal = String(Math.round((parseFloat(tableFirstColFontSize) || 10) * 100));
-                    const bodySzVal = String(Math.round((parseFloat(tableBodyFontSize) || 10) * 100));
                     
                     for (let t = 0; t < tables.length; t++) {
                         totalTablesCount++;

@@ -10,7 +10,6 @@ import {
     DOCX_FONTS,
     DEFAULT_DOCX_OPTIONS,
     convertMdToDocxBlob,
-    convertSingleMdFile,
     convertBatchMdFiles,
     downloadAllAsZip,
     saveFilesToDirectory,
@@ -98,7 +97,7 @@ const SAMPLE_MARKDOWN = `# 차세대 클라우드 기반 통합의료정보시�
 
 export default function MdToDocxConverter() {
     const [mode, setMode] = useState('file'); // 'file' | 'text'
-    const [files, setFiles] = useState([]);
+    const [, setFiles] = useState([]);
     const [isDragging, setIsDragging] = useState(false);
     const [isConverting, setIsConverting] = useState(false);
     const [progress, setProgress] = useState({ current: 0, total: 0, currentFile: '', status: '' });
@@ -245,13 +244,6 @@ export default function MdToDocxConverter() {
     // 옵션 변경 핸들러
     const updateOption = (key, value) => {
         setOptions(prev => ({ ...prev, [key]: value }));
-    };
-
-    // 재변환 실행 (파일 목록이 있는 상태에서 옵션 변경 후)
-    const handleReconvert = () => {
-        if (files.length > 0) {
-            processBatchFiles(files);
-        }
     };
 
     return (

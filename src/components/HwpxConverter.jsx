@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { 
   FileText, 
   Upload, 
@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { 
   convertSingleHwpToHwpx, 
-  convertBatchHwpToHwpx, 
   downloadAllAsZip,
   downloadAllIndividually,
   saveFilesToDirectory,
@@ -291,9 +290,7 @@ export default function HwpxConverter({ apiKey }) {
   };
 
   // 통계 계산
-  const totalUploaded = fileList.length;
   const doneCount = fileList.filter(f => f.status === 'done').length;
-  const errorCount = fileList.filter(f => f.status === 'error').length;
 
   return (
     <div className="tab-container animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>

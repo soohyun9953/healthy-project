@@ -1224,7 +1224,7 @@ export async function runStage1Validation(fileContent, tables, masterData, optio
     }
 
     // C-2) 표(Table) 산술 덧셈(합계/총계/계) 검증
-    tables.forEach((table, tIdx) => {
+    tables.forEach((table) => {
         const { rows, source, page } = table;
         if (!rows || rows.length < 3) return;
 
@@ -1480,7 +1480,7 @@ async function callGeminiProxyWithJson({ apiKey, modelId, prompt, chunkIndex }) 
     try {
         const parsed = JSON.parse(textResponse);
         return Array.isArray(parsed) ? parsed : [parsed];
-    } catch (parseErr) {
+    } catch {
         // 백틱 등 마크다운이 포함된 경우 정제
         const cleaned = textResponse
             .replace(/```json/gi, '')
@@ -3919,13 +3919,13 @@ export function extractRfpWithRules(text, tables = []) {
     const nameMatch = cleanText.match(/(?:사업명|과업명|용역명|프로젝트명|입찰건명|건\s*명)\s*[:：\t|]\s*([^\n\r]+)/i)
         || cleanText.match(/(?:사업명|과업명|용역명|입찰건명)\s*\n\s*([^\n\r]+)/i);
     if (nameMatch) {
-        projectName = nameMatch[1].replace(/^[\[<"']|[\]>"']$/g, '').trim();
+        projectName = nameMatch[1].replace(/^[[<"']|[\]>"']$/g, '').trim();
     } else {
         const lines = cleanText.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 15);
         for (const l of lines) {
             if (l.includes('사업') || l.includes('플랫폼') || l.includes('시스템') || l.includes('ISP') || l.includes('ISMP') || l.includes('구축')) {
                 if (l.length >= 8 && l.length <= 60 && !l.includes('목차') && !l.includes('개요')) {
-                    projectName = l.replace(/^[\[<"']|[\]>"']$/g, '').trim();
+                    projectName = l.replace(/^[[<"']|[\]>"']$/g, '').trim();
                     break;
                 }
             }
@@ -3936,7 +3936,7 @@ export function extractRfpWithRules(text, tables = []) {
     const agencyMatch = cleanText.match(/(?:발주기관|수요기관|주관기관|발주처|수요기관명|발주기관명)\s*[:：\t|]\s*([^\n\r]+)/i)
         || cleanText.match(/(?:발주기관|수요기관|주관기관|발주처)\s*\n\s*([^\n\r]+)/i);
     if (agencyMatch) {
-        clientAgency = agencyMatch[1].replace(/^[\[<"']|[\]>"']$/g, '').trim();
+        clientAgency = agencyMatch[1].replace(/^[[<"']|[\]>"']$/g, '').trim();
     } else {
         const agencyRegex = /([가-힣]{2,20}(?:의료원|병원|지원센터|정보원|공단|진흥원|재단|보건복지부|질병관리청|과학기술정보통신부|행정안전부|청|부|처|원))/;
         const am = cleanText.slice(0, 3000).match(agencyRegex);
@@ -3951,7 +3951,7 @@ export function extractRfpWithRules(text, tables = []) {
         || cleanText.match(/(?:계약(?:체결)?일로부터\s*[^.\n\r]+(?:개월|일간|일|이내))/i)
         || cleanText.match(/(?:\d{4}[.\-/]\d{1,2}\s*~\s*\d{4}[.\-/]\d{1,2}(?:\s*\([^)]+\))?)/);
     if (periodMatch) {
-        period = (periodMatch[1] || periodMatch[0]).replace(/^[\[<"']|[\]>"']$/g, '').trim();
+        period = (periodMatch[1] || periodMatch[0]).replace(/^[[<"']|[\]>"']$/g, '').trim();
     }
 
     // 4) 총사업비 탐색
@@ -3959,7 +3959,7 @@ export function extractRfpWithRules(text, tables = []) {
         || cleanText.match(/(?:사업예산|총\s*사업비)\s*\n\s*([^\n\r]+)/i)
         || cleanText.match(/(\d{1,3}(?:,\d{3})+(?:원|천원|백만원|억원)(?:\s*\([^)]+\))?)/);
     if (budgetMatch) {
-        budget = (budgetMatch[1] || budgetMatch[0]).replace(/^[\[<"']|[\]>"']$/g, '').trim();
+        budget = (budgetMatch[1] || budgetMatch[0]).replace(/^[[<"']|[\]>"']$/g, '').trim();
     }
 
     // 5) 요구사항 목록 추출 (표 우선 -> 텍스트 보완)

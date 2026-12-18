@@ -3,8 +3,7 @@ import * as docx from 'docx';
 import ExcelJS from 'exceljs';
 import PptxGenJS from 'pptxgenjs';
 import { saveAs } from 'file-saver';
-import { extractStructuredFileContent, getFileExtension } from './fileExtractor.js';
-import { loadDesignTokens } from './designTokens.js';
+import { extractStructuredFileContent } from './fileExtractor.js';
 import { loadSSOTData, saveSSOTData } from './ssotValidator.js';
 import { DEFAULT_GEMINI_MODEL, callGeminiWithFallback } from './geminiModels.js';
 import { localDateStr } from './localTime';
@@ -29,7 +28,7 @@ export function parseInterviewFileMeta(filename) {
     for (const kw of deptKeywords) {
         if (cleanName.includes(kw)) {
             // 해당 키워드 주변 텍스트 추출
-            const parts = cleanName.split(/[_ \-]/);
+            const parts = cleanName.split(/[_ -]/);
             const foundPart = parts.find(p => p.includes(kw));
             if (foundPart) {
                 department = foundPart;
@@ -43,7 +42,7 @@ export function parseInterviewFileMeta(filename) {
     const positionKeywords = ['원장', '부장', '팀장', '과장', '실장', '차장', '책임', '선임', '주임', '교수', '의사', '간호사', '약사', '담당', '선생님'];
     for (const pos of positionKeywords) {
         if (cleanName.includes(pos)) {
-            const parts = cleanName.split(/[_ \-]/);
+            const parts = cleanName.split(/[_ -]/);
             const foundPart = parts.find(p => p.includes(pos));
             if (foundPart) {
                 interviewee = foundPart;
@@ -195,7 +194,7 @@ ${snippet}
     let parsed = null;
     try {
         parsed = JSON.parse(cleaned);
-    } catch (e) {
+    } catch {
         console.error('JSON 파싱 실패:', rawText);
         throw new Error('AI 응답을 JSON 형식으로 해석하지 못했습니다. 다시 시도해 주세요.');
     }
