@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
+import * as XLSX from 'xlsx';
 import {
     ISP_DELIVERABLE_PRESETS,
     LAYOUT_TYPES,
@@ -8,7 +9,9 @@ import {
     recommendSlideTemplate
 } from '../src/data/ispTemplateCatalog.js';
 import { DEFAULT_DESIGN_TOKENS } from '../src/utils/designTokens.js';
-import { buildPptxDeck, buildAllFormatsZip } from '../src/utils/documentBuilders.js';
+import { buildPptxDeck, buildXlsxWorkbook, buildAllFormatsZip } from '../src/utils/documentBuilders.js';
+import { buildTocWorkbook } from '../src/utils/tocExcelExporter.js';
+import { parseTocExcelWorkbook } from '../src/utils/tocExcelImporter.js';
 
 test('35 ISP deliverable presets are registered and build valid slide decks', () => {
     assert.equal(ISP_DELIVERABLE_PRESETS.length, 35);
@@ -78,4 +81,73 @@ test('buildAllFormatsZip packages pptx, docx, and xlsx together', async () => {
     assert.ok(names.includes('테스트_산출물.pptx'));
     assert.ok(names.includes('테스트_산출물.docx'));
     assert.ok(names.includes('테스트_산출물.xlsx'));
+});
+
+test('parseTocExcelWorkbook imports hierarchical PPT TOC Excel (buildTocWorkbook)', async () => {
+    const chapters = [
+        {
+            include: true, roman: 'Ⅲ', num: 3, title: '현황분석', startLabel: 'Ⅲ-1', fileName: 'Ⅲ.현황분석.pptx',
+            sections: [
+                {
+                    include: true, num: 2, title: '업무 현황분석', startLabel: 'Ⅲ-5',
+                    subsections: [
+                        { include: true, num: 1, title: '핵심 진료 업무 프로세스 흐름도', startLabel: 'Ⅲ-6' },
+                        { include: true, num: 2, title: '현행 HW/SW 보유 현황 목록', startLabel: 'Ⅲ-10' }
+                    ]
+                },
+                {
+                    include: true, num: 6, title: '요구사항 상세 정의서', startLabel: 'Ⅲ-20',
+                    subsections: []
+                }
+            ]
+        }
+    ];
+    const { blob } = await buildTocWorkbook(chapters);
+    const res = parseTocExcelWorkbook(await blob.arrayBuffer());
+
+    assert.equal(res.slides.length, 4); // 장 표지 1 + 항 2 + 리프 절 1
+    assert.equal(res.slides[0].layoutType, LAYOUT_TYPES.TYPE_F_COVER);
+    assert.equal(res.slides[1].title, '핵심 진료 업무 프로세스 흐름도');
+    assert.equal(res.slides[1].layoutType, LAYOUT_TYPES.TYPE_C_PROCESS);
+    assert.equal(res.slides[2].title, '현행 HW/SW 보유 현황 목록');
+    assert.equal(res.slides[2].layoutType, LAYOUT_TYPES.TYPE_H_LARGE_TABLE);
+    assert.equal(res.slides[3].title, '요구사항 상세 정의서');
+    assert.equal(res.slides[3].layoutType, LAYOUT_TYPES.TYPE_I_KV_SPEC);
+});
+
+test('parseTocExcelWorkbook round-trips buildXlsxWorkbook with spaced headers and Korean labels', async () => {
+    const srcSlides = ISP_DELIVERABLE_PRESETS[0].build();
+    const xlsxBlob = await buildXlsxWorkbook(srcSlides, DEFAULT_DESIGN_TOKENS);
+    const res = parseTocExcelWorkbook(await xlsxBlob.arrayBuffer());
+
+    assert.equal(res.slides.length, srcSlides.length);
+    for (let i = 0; i < srcSlides.length; i++) {
+        assert.equal(res.slides[i].title, srcSlides[i].title);
+        assert.equal(res.slides[i].layoutType, srcSlides[i].layoutType);
+        assert.equal(res.slides[i].masterLayout, srcSlides[i].masterLayout);
+    }
+});
+
+test('parseTocExcelWorkbook detects offset header row and carries forward merged hierarchy cells', () => {
+    const rows = [
+        ['공공의료 AI ISP 전체 목차표'],
+        [],
+        ['대분류', '중분류', '슬라이드명', '요구사항 번호', '담당'],
+        ['Ⅳ. 목표모델', '1. 아키텍처', '목표 응용시스템 아키텍처 구성도', 'SFR-001', '홍길동'],
+        ['', '', '비목별·연차별 소요예산 총괄', 'CNR-001', '김PM'],
+        ['합계', '', '2건', '', '']
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '전체목차');
+    const u8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+
+    const res = parseTocExcelWorkbook(u8);
+    assert.equal(res.slides.length, 2);
+    assert.equal(res.slides[0].chapter, 'Ⅳ. 목표모델');
+    assert.equal(res.slides[0].layoutType, LAYOUT_TYPES.TYPE_K_ARCH_DIAGRAM);
+    assert.equal(res.slides[1].chapter, 'Ⅳ. 목표모델'); // 이어받기 확인
+    assert.equal(res.slides[1].section, '1. 아키텍처'); // 이어받기 확인
+    assert.equal(res.slides[1].title, '비목별·연차별 소요예산 총괄');
+    assert.equal(res.slides[1].layoutType, LAYOUT_TYPES.TYPE_J_MULTI_TABLE);
 });

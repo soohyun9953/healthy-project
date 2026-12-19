@@ -65,8 +65,8 @@ import {
   RefreshCw
 } from 'lucide-react';
 
-const APP_VERSION = 'v2.35.0';
-const APP_LAST_UPDATE = '2026.12.18';
+const APP_VERSION = 'v2.35.1';
+const APP_LAST_UPDATE = '2026.12.19';
 
 const safeParseJson = (raw, fallback = {}) => {
   try {

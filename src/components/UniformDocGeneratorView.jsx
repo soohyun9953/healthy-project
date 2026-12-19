@@ -45,6 +45,7 @@ import {
     buildXlsxWorkbook,
     buildAllFormatsZip
 } from '../utils/documentBuilders';
+import { parseTocExcelWorkbook } from '../utils/tocExcelImporter';
 import { localDateStr } from '../utils/localTime';
 
 // ── 공공의료/ISP 표준 8대 핵심 목차 기본 프리셋 ────────────────────
@@ -369,48 +370,41 @@ export default function UniformDocGeneratorView({ apiKey }) {
         const reader = new FileReader();
         reader.onload = (evt) => {
             try {
-                const data = new Uint8Array(evt.target.result);
-                const wb = XLSX.read(data, { type: 'array' });
-                const ws = wb.Sheets[wb.SheetNames[0]];
-                const json = XLSX.utils.sheet_to_json(ws);
+                const { slides: imported, autoCount, formatLabel, sheetName, detectedHeaders } = parseTocExcelWorkbook(evt.target.result);
 
-                let autoCount = 0;
-                const imported = json.map((r, i) => {
-                    const explicitLayout = (r['레이아웃타입'] || '').trim();
-                    const explicitMaster = (r['마스터레이아웃'] || '').trim();
-                    const base = {
-                        id: `slide-imp-${Date.now()}-${i}`,
-                        chapter: r['대장'] || 'Ⅰ. 사업 개요',
-                        section: r['중절'] || '1. 추진 배경',
-                        subsection: r['소항'] || '',
-                        title: r['장표제목'] || `가져온 장표 #${i + 1}`,
-                        reqId: r['요구사항ID'] || '',
-                        owner: r['담당자'] || '담당자',
-                        bannerTitle: r['섹션배너'] || '',
-                        keywords: r['핵심키워드'] || '',
-                        headMessage: r['헤드메시지(거버닝)'] || r['헤드메시지'] || ''
-                    };
-                    if (explicitLayout && LAYOUT_TYPES[explicitLayout]) {
-                        return {
-                            ...base,
-                            layoutType: explicitLayout,
-                            masterLayout: (explicitMaster && MASTER_LAYOUTS[explicitMaster])
-                                ? explicitMaster
-                                : getDefaultMasterLayout(explicitLayout)
-                        };
-                    }
-                    autoCount += 1;
-                    return applyTemplateRecommendation(base, { overwriteContent: true });
-                });
-
-                if (imported.length > 0) {
-                    setSlides(imported);
-                    setSelectedSlideId(imported[0].id);
-                    alert(`총 ${imported.length}건의 목차를 불러왔습니다.${autoCount > 0 ? `\n(레이아웃이 비어 있는 ${autoCount}건은 목차 특성 기반으로 자동 추천 적용)` : ''}`);
+                if (!imported || imported.length === 0) {
+                    alert(
+                        `엑셀 시트('${sheetName}')에서 유효한 목차 행을 찾지 못했습니다.\n\n` +
+                        `감지된 헤더: ${detectedHeaders.length ? detectedHeaders.join(', ') : '(없음)'}\n` +
+                        `권장 컬럼명: 대장, 중절, 소항, 장표제목 (또는 구분[장/절/항], 번호, 제목)`
+                    );
+                    return;
                 }
+
+                // 레이아웃 분포 요약
+                const dist = imported.reduce((acc, s) => {
+                    const label = LAYOUT_LABELS[s.layoutType] || s.layoutType;
+                    acc[label] = (acc[label] || 0) + 1;
+                    return acc;
+                }, {});
+                const topDist = Object.entries(dist)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 5)
+                    .map(([k, v]) => `· ${k}: ${v}장`)
+                    .join('\n');
+
+                setSlides(imported);
+                setSelectedSlideId(imported[0].id);
+                setSelectedPresetKey('EXCEL_IMPORTED');
+                alert(
+                    `총 ${imported.length}건의 목차를 불러왔습니다.\n` +
+                    `- 시트 / 형식: ${sheetName} (${formatLabel})\n` +
+                    (autoCount > 0 ? `- 목차 특성 기반 자동 추천: ${autoCount}건\n` : '') +
+                    `\n[추천 레이아웃 분포]\n${topDist}`
+                );
             } catch (err) {
                 console.error(err);
-                alert('목차 엑셀 파싱 중 오류가 발생했습니다.');
+                alert(`목차 엑셀 파싱 중 오류가 발생했습니다: ${err.message}`);
             }
         };
         reader.readAsArrayBuffer(file);
@@ -600,6 +594,9 @@ export default function UniformDocGeneratorView({ apiKey }) {
                         title="공공의료 AI ISP 표준 산출물 프리셋 불러오기"
                     >
                         <option value="CORE_8">★ 기본 8대 핵심 목차</option>
+                        {selectedPresetKey === 'EXCEL_IMPORTED' && (
+                            <option value="EXCEL_IMPORTED">📄 업로드된 엑셀 목차 ({slides.length}장)</option>
+                        )}
                         {Object.entries(DELIVERABLES_BY_CHAPTER).map(([chapter, items]) => (
                             <optgroup key={chapter} label={chapter}>
                                 {items.map(it => (
