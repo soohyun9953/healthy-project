@@ -328,6 +328,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // Vite 공통 도우미(동적 import 미리 불러오기·CJS 변환)는 별도 작은 청크로 둠.
+          // 그러지 않으면 mermaid 같은 큰 묶음 안에 들어가 첫 화면에서 3MB 이상을 같이 받게 됨
+          if (id.includes('vite/preload-helper') || id.includes('commonjsHelpers') || id.includes('vite/modulepreload-polyfill')) return 'vite-helpers';
           if (!id.includes('node_modules')) return;
           if (id.includes('pdfjs-dist')) return 'vendor-pdfjs';
           if (id.includes('mermaid') || id.includes('cytoscape') || id.includes('katex') || id.includes('d3-')) return 'vendor-mermaid';
